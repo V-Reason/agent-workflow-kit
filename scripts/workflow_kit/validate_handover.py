@@ -15,11 +15,18 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Callable
 
+try:
+    from .lockfile import legacy_context_error
+except ImportError:  # pragma: no cover - direct script execution fallback
+    if str(Path(__file__).resolve().parents[1]) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from workflow_kit.lockfile import legacy_context_error
+
 TASK_DIR_PATTERN = re.compile(r"^GD-\d{4}-\d{4}$")
 WORKFLOW_VERSION = "v4.0"
-PLAN_FILE_PATTERN = re.compile(r"^PLAN_v(\d{2})\.md$")
-EXEC_REPORT_PATTERN = re.compile(r"^EXECUTION_REPORT_A0([1-3])\.md$")
-ROUND_DIR_PATTERN = re.compile(r"^ROUND_(\d{2})$")
+PLAN_FILE_PATTERN = re.compile(r"^Plan-v(\d{2})\.md$")
+EXEC_REPORT_PATTERN = re.compile(r"^ExecutionReport-A0([1-3])\.md$")
+ROUND_DIR_PATTERN = re.compile(r"^Round(\d{2})$")
 MANIFEST_ENTRY_RE = re.compile(
     r"^\|\s*`?(?P<staged>[^|`]+?)`?\s*\|\s*(?P<layer>L[123])\s*\|"
     r"\s*`?(?P<source>[^|`]+?)`?\s*\|\s*(?P<tokens>\d+)\s*\|"
@@ -126,11 +133,11 @@ LEGACY_MODE_HINTS = {
 L0_MINI_REQUIRED_MARKS = ["目标与验收", "文件边界"]
 
 REQUIRED_FEED_FILES = {
-    "L1__PROJECT_OVERVIEW.md",
-    "L1__CODING_STANDARDS.md",
-    "L1__BUILD_AND_TEST.md",
-    "L2__ARCHITECTURE.md",
-    "L2__MODULE_MAP.md",
+    "L1-ProjectOverview.md",
+    "L1-CodingStandards.md",
+    "L1-BuildAndTest.md",
+    "L2-Architecture.md",
+    "L2-ModuleMap.md",
 }
 APPROVAL_FIELD_KEYS = [
     "Workflow Version",
@@ -641,7 +648,7 @@ def _field_value(text: str, key: str) -> str | None:
 
 def _project_root_for_task(directory: Path) -> Path | None:
     for candidate in (directory, *directory.parents):
-        if (candidate / "AI_Context" / "WORKFLOW_LOCK.toml").is_file():
+        if (candidate / "AgentContext" / "WorkflowLock.toml").is_file():
             return candidate
     return None
 
@@ -650,8 +657,8 @@ def _load_profile_identity(directory: Path) -> tuple[str, str] | None:
     root = _project_root_for_task(directory)
     if root is None:
         return None
-    profile_path = root / "AI_Context" / "WORKFLOW_PROFILE.toml"
-    lock_path = root / "AI_Context" / "WORKFLOW_LOCK.toml"
+    profile_path = root / "AgentContext" / "WorkflowProfile.toml"
+    lock_path = root / "AgentContext" / "WorkflowLock.toml"
     try:
         profile = tomllib.loads(profile_path.read_text(encoding="utf-8"))
         lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
@@ -706,10 +713,19 @@ def _check_profile_identity_text(
 def check_project_profile(directory: Path, report: Report) -> None:
     identity = _load_profile_identity(directory)
     if identity is None:
+        legacy_msg = next(
+            (
+                msg
+                for candidate in (directory, *directory.parents)
+                if (msg := legacy_context_error(candidate)) is not None
+            ),
+            None,
+        )
         report.add(
             "0. Project Profile",
             "FAIL",
-            "项目缺少 Workflow v4.0 WORKFLOW_PROFILE.toml / WORKFLOW_LOCK.toml",
+            legacy_msg
+            or "项目缺少 Workflow v4.0 WorkflowProfile.toml / WorkflowLock.toml",
         )
     else:
         report.add("0. Project Profile", "PASS", identity[0])
@@ -744,9 +760,9 @@ def _approval_task_id_value(text: str) -> str | None:
 
 
 def check_task_brief(directory: Path, report: Report, l0: bool = False) -> None:
-    path = directory / "TASK_BRIEF.md"
+    path = directory / "TaskBrief.md"
     if not path.is_file():
-        report.add("1. TASK_BRIEF.md", "FAIL", "缺少用户任务简报")
+        report.add("1. TaskBrief.md", "FAIL", "缺少用户任务简报")
         return
     text = _read(path)
     _check_profile_identity_text(directory, text, report, "1b")
@@ -758,23 +774,23 @@ def check_task_brief(directory: Path, report: Report, l0: bool = False) -> None:
             report.add(
                 "1a. Brief Workflow Version",
                 "FAIL",
-                f"TASK_BRIEF 必须声明 Workflow Version: {WORKFLOW_VERSION}",
+                f"TaskBrief 必须声明 Workflow Version: {WORKFLOW_VERSION}",
             )
     missing = [section for section in TASK_BRIEF_SECTIONS if section not in text]
     if not missing:
-        report.add("1. TASK_BRIEF.md", "PASS", "10 段结构齐全")
+        report.add("1. TaskBrief.md", "PASS", "10 段结构齐全")
         return
     if l0 and _check_l0_mini_brief(text):
-        report.add("1. TASK_BRIEF.md", "PASS", "L0 三行 mini 任务书要素齐全")
+        report.add("1. TaskBrief.md", "PASS", "L0 三行 mini 任务书要素齐全")
         return
     if l0:
         report.add(
-            "1. TASK_BRIEF.md",
+            "1. TaskBrief.md",
             "FAIL",
             "须为标准 10 段，或含 v4.0 L0、目标与验收、文件边界、Base Commit 与 Computer-Use 的 mini 简报",
         )
         return
-    report.add("1. TASK_BRIEF.md", "FAIL", f"缺少 {len(missing)} 段：{'、'.join(missing)}")
+    report.add("1. TaskBrief.md", "FAIL", f"缺少 {len(missing)} 段：{'、'.join(missing)}")
 
 
 def _check_l0_mini_brief(text: str) -> bool:
@@ -859,11 +875,11 @@ def _manifest_entries(text: str) -> list[tuple[str, str, str, int, str]]:
 
 
 def _round_sections(text: str) -> dict[int, str]:
-    marker = "## NEED_FILES Round Index"
+    marker = "## NeedFiles Round Index"
     if marker not in text:
         return {}
     index_text = text.split(marker, 1)[1]
-    matches = list(re.finditer(r"^### ROUND_(\d{2})\s*$", index_text, re.MULTILINE))
+    matches = list(re.finditer(r"^### Round(\d{2})\s*$", index_text, re.MULTILINE))
     sections: dict[int, str] = {}
     for position, match in enumerate(matches):
         start = match.end()
@@ -882,20 +898,20 @@ def _check_needs_files_rounds(directory: Path, text: str, report: Report) -> Non
     try:
         declared_count = int(_normalize_value(count_value or ""))
     except ValueError:
-        report.add("2f. NEED_FILES Rounds", "FAIL", "缺少或非法 Need Files Rounds 字段")
+        report.add("2f. NeedFiles Rounds", "FAIL", "缺少或非法 Need Files Rounds 字段")
         return
 
-    root = directory / "NEED_FILES"
+    root = directory / "NeedFiles"
     round_dirs: dict[int, Path] = {}
     if root.exists():
         if root.is_symlink() or not root.is_dir():
-            report.add("2f. NEED_FILES Rounds", "FAIL", "NEED_FILES 必须是普通目录")
+            report.add("2f. NeedFiles Rounds", "FAIL", "NeedFiles 必须是普通目录")
             return
         for child in root.iterdir():
             match = ROUND_DIR_PATTERN.fullmatch(child.name)
             if match is None or not child.is_dir() or child.is_symlink():
                 report.add(
-                    "2f. NEED_FILES Rounds",
+                    "2f. NeedFiles Rounds",
                     "FAIL",
                     f"非法轮目录：{child.name}",
                 )
@@ -905,27 +921,27 @@ def _check_needs_files_rounds(directory: Path, text: str, report: Report) -> Non
     numbers = sorted(round_dirs)
     if numbers != list(range(1, len(numbers) + 1)):
         report.add(
-            "2f. NEED_FILES Rounds",
+            "2f. NeedFiles Rounds",
             "FAIL",
-            f"ROUND_NN 必须连续编号，当前为 {numbers}",
+            f"RoundNN 必须连续编号，当前为 {numbers}",
         )
         return
     if numbers != sorted(sections):
         report.add(
-            "2f. NEED_FILES Rounds",
+            "2f. NeedFiles Rounds",
             "FAIL",
             f"Manifest 轮次 {sorted(sections)} 与目录 {numbers} 不一致",
         )
         return
     if declared_count != len(numbers):
         report.add(
-            "2f. NEED_FILES Rounds",
+            "2f. NeedFiles Rounds",
             "FAIL",
             f"Need Files Rounds={declared_count}，实际 {len(numbers)}",
         )
         return
     if declared_count == 0:
-        report.add("2f. NEED_FILES Rounds", "PASS", "无增量补料轮")
+        report.add("2f. NeedFiles Rounds", "PASS", "无增量补料轮")
         return
 
     errors: list[str] = []
@@ -939,49 +955,49 @@ def _check_needs_files_rounds(directory: Path, text: str, report: Report) -> Non
         )
         if non_flat:
             errors.append(
-                f"ROUND_{number:02d} 补料文件必须平铺：{', '.join(non_flat)}"
+                f"Round{number:02d} 补料文件必须平铺：{', '.join(non_flat)}"
             )
         for field in ("Reason", "Source Commit", "Round Manifest"):
             value = _field_value(section, field)
             if value is None or _is_placeholder_value(value):
-                errors.append(f"ROUND_{number:02d} 缺 {field}")
-        manifest_path = round_dir / "ROUND_MANIFEST.md"
+                errors.append(f"Round{number:02d} 缺 {field}")
+        manifest_path = round_dir / "RoundManifest.md"
         if not manifest_path.is_file():
-            errors.append(f"ROUND_{number:02d} 缺 ROUND_MANIFEST.md")
+            errors.append(f"Round{number:02d} 缺 RoundManifest.md")
         entries = _manifest_entries(section)
         if not entries:
-            errors.append(f"ROUND_{number:02d} 无文件映射")
+            errors.append(f"Round{number:02d} 无文件映射")
             continue
         mapped_names: set[str] = set()
         for staged, _, source, _, expected_hash in entries:
             mapped_names.add(staged)
             mapping_error = _safe_manifest_mapping(staged, source)
             if mapping_error:
-                errors.append(f"ROUND_{number:02d} {mapping_error}")
+                errors.append(f"Round{number:02d} {mapping_error}")
                 continue
             path = round_dir / staged
             if not path.is_file():
-                errors.append(f"ROUND_{number:02d} 缺实体 {staged}")
+                errors.append(f"Round{number:02d} 缺实体 {staged}")
                 continue
             actual_hash = _sha256_file(path)
             if actual_hash != expected_hash:
                 errors.append(
-                    f"ROUND_{number:02d} {staged} SHA-256 不匹配"
+                    f"Round{number:02d} {staged} SHA-256 不匹配"
                 )
         extras = sorted(
             path.name
             for path in round_dir.iterdir()
             if path.is_file()
-            and path.name != "ROUND_MANIFEST.md"
+            and path.name != "RoundManifest.md"
             and path.name not in mapped_names
         )
         if extras:
-            errors.append(f"ROUND_{number:02d} 未映射文件：{', '.join(extras)}")
+            errors.append(f"Round{number:02d} 未映射文件：{', '.join(extras)}")
     if errors:
-        report.add("2f. NEED_FILES Rounds", "FAIL", "；".join(errors))
+        report.add("2f. NeedFiles Rounds", "FAIL", "；".join(errors))
     else:
         report.add(
-            "2f. NEED_FILES Rounds",
+            "2f. NeedFiles Rounds",
             "PASS",
             f"{declared_count} 轮目录、映射与 SHA-256 一致",
         )
@@ -990,7 +1006,7 @@ def _check_needs_files_rounds(directory: Path, text: str, report: Report) -> Non
 def _find_project_root(task_dir: Path) -> Path | None:
     resolved = task_dir.resolve()
     for candidate in (resolved, *resolved.parents):
-        if (candidate / "AI_Context").is_dir():
+        if (candidate / "AgentContext").is_dir():
             return candidate
     return None
 
@@ -1085,10 +1101,10 @@ def _git_base_commit(
     l0: bool,
 ) -> str | None:
     if l0:
-        text = _read(directory / "TASK_BRIEF.md") if (directory / "TASK_BRIEF.md").is_file() else ""
+        text = _read(directory / "TaskBrief.md") if (directory / "TaskBrief.md").is_file() else ""
         commit = _normalize_value(_field_value(text, "Base Commit") or "")
     else:
-        approval = directory / "APPROVAL_RECORD.md"
+        approval = directory / "ApprovalRecord.md"
         text = _read(approval) if approval.is_file() else ""
         commit = _approval_base_commit(text)
     return commit if COMMIT_HEX_RE.fullmatch(commit) else None
@@ -1133,9 +1149,9 @@ def _git_changes(root: Path, base: str) -> list[tuple[str, str]]:
 
 def _workflow_artifact(path: str, _task_id: str) -> bool:
     return (
-        path.startswith("AI_Context/TASKS/")
-        or path.startswith("AI_Context/EVIDENCE/")
-        or path in {"AI_Context/PROJECT_BOARD.md", "AI_Context/METRICS.md"}
+        path.startswith("AgentContext/Tasks/")
+        or path.startswith("AgentContext/Evidence/")
+        or path in {"AgentContext/ProjectBoard.md", "AgentContext/Metrics.md"}
     )
 
 
@@ -1213,7 +1229,7 @@ def check_diff_scope(
         report.add("8. Git Diff Scope", "WARN", f"Diff 未自动核验：{exc}")
         return
 
-    manifest_path = directory / "00_CONTEXT_MANIFEST.md"
+    manifest_path = directory / "00-ContextManifest.md"
     manifest_text = _read(manifest_path) if manifest_path.is_file() else ""
     manifest_commit = _normalize_value(_field_value(manifest_text, "Base Commit") or "")
     if (
@@ -1229,7 +1245,7 @@ def check_diff_scope(
         report.add("8a. Base Commit Consistency", "PASS", base)
 
     if l0:
-        brief = _read(directory / "TASK_BRIEF.md") if (directory / "TASK_BRIEF.md").is_file() else ""
+        brief = _read(directory / "TaskBrief.md") if (directory / "TaskBrief.md").is_file() else ""
         scopes, forbidden, _ = _parse_l0_scope(brief)
     else:
         plan_path, _ = _find_latest(directory, PLAN_FILE_PATTERN)
@@ -1264,7 +1280,7 @@ def check_diff_scope(
     if unplanned:
         unique = sorted(set(unplanned))
         if mode == "archive":
-            acceptance_path = directory / "ACCEPTANCE.md"
+            acceptance_path = directory / "Acceptance.md"
             acceptance_text = (
                 _read(acceptance_path) if acceptance_path.is_file() else ""
             )
@@ -1297,12 +1313,12 @@ def check_diff_scope(
 
 
 def check_context_manifest(directory: Path, report: Report, task_id: str) -> None:
-    manifest = directory / "00_CONTEXT_MANIFEST.md"
+    manifest = directory / "00-ContextManifest.md"
     if not manifest.is_file():
         report.add(
-            "2. CONTEXT MANIFEST + FEED_DROP",
+            "2. ContextManifest + FeedDrop",
             "FAIL",
-            "缺少 00_CONTEXT_MANIFEST.md",
+            "缺少 00-ContextManifest.md",
         )
         return
     text = _read(manifest)
@@ -1340,20 +1356,20 @@ def check_context_manifest(directory: Path, report: Report, task_id: str) -> Non
     else:
         report.add("2a. Manifest 基线", "FAIL", f"Base Commit 非法：{commit}")
 
-    feed = directory / "FEED_DROP"
+    feed = directory / "FeedDrop"
     feed_files = (
         {path.name for path in feed.iterdir() if path.is_file()} if feed.is_dir() else set()
     )
     if not feed_files:
-        report.add("2. CONTEXT MANIFEST + FEED_DROP", "FAIL", "FEED_DROP 不存在或为空")
+        report.add("2. ContextManifest + FeedDrop", "FAIL", "FeedDrop 不存在或为空")
     else:
         report.add(
-            "2. CONTEXT MANIFEST + FEED_DROP",
+            "2. ContextManifest + FeedDrop",
             "PASS",
-            f"Manifest 存在，FEED_DROP 含 {len(feed_files)} 个文件",
+            f"Manifest 存在，FeedDrop 含 {len(feed_files)} 个文件",
         )
 
-    baseline_text = text.split("## NEED_FILES Round Index", 1)[0]
+    baseline_text = text.split("## NeedFiles Round Index", 1)[0]
     mappings = _manifest_entries(baseline_text)
     if not mappings:
         report.add("2c. 文件映射表", "FAIL", "Manifest 未包含可解析的文件映射表")
@@ -1391,7 +1407,7 @@ def check_context_manifest(directory: Path, report: Report, task_id: str) -> Non
         if missing_files:
             details.append(f"映射文件实体缺失：{', '.join(missing_files)}")
         if missing_required_files:
-            details.append(f"FEED_DROP 缺必需文件：{', '.join(missing_required_files)}")
+            details.append(f"FeedDrop 缺必需文件：{', '.join(missing_required_files)}")
         if hash_errors:
             details.append("；".join(hash_errors))
         report.add("2d. 映射实体", "FAIL", "；".join(details))
@@ -1410,16 +1426,16 @@ def check_context_manifest(directory: Path, report: Report, task_id: str) -> Non
 def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None) -> None:
     path, count = _find_latest(directory, PLAN_FILE_PATTERN)
     if path is None:
-        report.add("4. PLAN_vNN.md", "FAIL", "缺少任务书草案（0.Metadata + 14 章）")
+        report.add("4. Plan-vNN.md", "FAIL", "缺少任务书草案（0.Metadata + 14 章）")
         return
     text = _read(path)
     _check_profile_identity_text(directory, text, report, "4k")
     missing = [section for section in PLAN_SECTIONS if not _has_heading(text, section)]
     if missing:
-        report.add("4. PLAN_vNN.md", "FAIL", f"缺少章节：{'; '.join(missing)}")
+        report.add("4. Plan-vNN.md", "FAIL", f"缺少章节：{'; '.join(missing)}")
     else:
         report.add(
-            "4. PLAN_vNN.md",
+            "4. Plan-vNN.md",
             "PASS",
             _latest_detail(f"{path.name}，0.Metadata + 14 章齐全", count),
         )
@@ -1485,7 +1501,7 @@ def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None)
     else:
         report.add("4i. PLAN Base Commit", "PASS", plan_base)
 
-    manifest_path = directory / "00_CONTEXT_MANIFEST.md"
+    manifest_path = directory / "00-ContextManifest.md"
     manifest_base = _normalize_value(
         (_field_value(_read(manifest_path), "Base Commit") if manifest_path.is_file() else "")
         or ""
@@ -1593,28 +1609,28 @@ def check_approval_record(
     task_id: str,
     plan_ver: str | None,
 ) -> None:
-    path = directory / "APPROVAL_RECORD.md"
+    path = directory / "ApprovalRecord.md"
     if not path.is_file():
-        report.add("5. APPROVAL_RECORD.md", "FAIL", "缺少批准记录")
+        report.add("5. ApprovalRecord.md", "FAIL", "缺少批准记录")
         return
     text = _read(path)
     decision_match = APPROVAL_DECISION_LINE_RE.search(text)
     if decision_match is None:
-        report.add("5. APPROVAL_RECORD.md", "FAIL", "未找到整行 Decision 字段")
+        report.add("5. ApprovalRecord.md", "FAIL", "未找到整行 Decision 字段")
     else:
         raw = _normalize_value(decision_match.group(1))
         normalized = re.sub(r"\s+", " ", raw.replace("_", " ")).strip().upper()
         if "/" in raw:
             report.add(
-                "5. APPROVAL_RECORD.md",
+                "5. ApprovalRecord.md",
                 "FAIL",
                 f"Decision 含未消除选项：{raw}",
             )
         elif normalized in APPROVAL_DECISIONS:
-            report.add("5. APPROVAL_RECORD.md", "PASS", f"Decision: {raw}")
+            report.add("5. ApprovalRecord.md", "PASS", f"Decision: {raw}")
         else:
             report.add(
-                "5. APPROVAL_RECORD.md",
+                "5. ApprovalRecord.md",
                 "FAIL",
                 "Decision 必须为 APPROVED / APPROVED_WITH_CONDITIONS / APPROVED WITH CONDITIONS",
             )
@@ -1750,19 +1766,19 @@ def check_execution_report(
 ) -> None:
     path, count = _find_latest(directory, EXEC_REPORT_PATTERN)
     if path is None:
-        report.add("6. EXECUTION_REPORT_Axx.md", "FAIL", "缺少 A01-A03 执行报告")
+        report.add("6. ExecutionReport-Axx.md", "FAIL", "缺少 A01-A03 执行报告")
         return
     text = _read(path)
     missing = [section for section in EXEC_REPORT_SECTIONS if not _has_heading(text, section)]
     if missing:
         report.add(
-            "6. EXECUTION_REPORT_Axx.md",
+            "6. ExecutionReport-Axx.md",
             "FAIL",
             f"缺少章节：{'; '.join(missing)}",
         )
     else:
         report.add(
-            "6. EXECUTION_REPORT_Axx.md",
+            "6. ExecutionReport-Axx.md",
             "PASS",
             _latest_detail(f"{path.name}，11 节齐全", count),
         )
@@ -1792,7 +1808,7 @@ def check_execution_report(
     if plan_ver is None and l0:
         report.add("6c. 版本引用一致", "PASS", "L0 快速通道无 PLAN，跳过版本引用")
     elif plan_ver is None:
-        report.add("6c. 版本引用一致", "FAIL", "目录内无 PLAN_vNN.md")
+        report.add("6c. 版本引用一致", "FAIL", "目录内无 Plan-vNN.md")
     elif re.search(rf"\bv{plan_ver}\b", text):
         report.add("6c. 版本引用一致", "PASS", f"引用批准版本 v{plan_ver}")
     else:
@@ -1811,7 +1827,7 @@ def check_execution_report(
     plan_path, _ = _find_latest(directory, PLAN_FILE_PATTERN)
     plan_text = _read(plan_path) if plan_path is not None else ""
     if plan_path is None and l0:
-        brief_path = directory / "TASK_BRIEF.md"
+        brief_path = directory / "TaskBrief.md"
         brief_text = _read(brief_path) if brief_path.is_file() else ""
         l0_contract = _parse_l0_contract(brief_text)
         plan_contracts = [l0_contract] if l0_contract else []
@@ -1820,7 +1836,7 @@ def check_execution_report(
         )
     else:
         plan_contracts, _ = _parse_plan_ac_contract(plan_text)
-        approval_path = directory / "APPROVAL_RECORD.md"
+        approval_path = directory / "ApprovalRecord.md"
         approval_text = _read(approval_path) if approval_path.is_file() else ""
         approved_auth = _normalize_value(
             _field_value(approval_text, "Computer-Use Authorization") or ""
@@ -1881,23 +1897,23 @@ def check_execution_report(
 
 
 def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
-    path = directory / "ACCEPTANCE.md"
+    path = directory / "Acceptance.md"
     if not path.is_file():
-        report.add("7. ACCEPTANCE.md", "FAIL", "缺少 CEO 验收记录")
+        report.add("7. Acceptance.md", "FAIL", "缺少 CEO 验收记录")
         return
     text = _read(path)
     decision_match = ACCEPTANCE_DECISION_LINE_RE.search(text)
     if decision_match is None:
-        report.add("7. ACCEPTANCE.md", "FAIL", "未找到整行用户决定/Decision")
+        report.add("7. Acceptance.md", "FAIL", "未找到整行用户决定/Decision")
     else:
         decision = _normalize_value(decision_match.group(1))
         if "/" in decision or _is_placeholder_value(decision):
-            report.add("7. ACCEPTANCE.md", "FAIL", f"决定仍有占位或选项：{decision}")
+            report.add("7. Acceptance.md", "FAIL", f"决定仍有占位或选项：{decision}")
         elif decision in ACCEPTANCE_DECISIONS:
-            report.add("7. ACCEPTANCE.md", "PASS", f"用户决定：{decision}")
+            report.add("7. Acceptance.md", "PASS", f"用户决定：{decision}")
         else:
             report.add(
-                "7. ACCEPTANCE.md",
+                "7. Acceptance.md",
                 "FAIL",
                 "必须为 ACCEPT / ACCEPT WITH FOLLOW-UP / REJECT",
             )
@@ -1906,7 +1922,7 @@ def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
         report.add(
             "7a. Acceptance Workflow Version",
             "FAIL",
-            f"ACCEPTANCE 必须声明 Workflow Version: {WORKFLOW_VERSION}",
+            f"Acceptance 必须声明 Workflow Version: {WORKFLOW_VERSION}",
         )
     else:
         report.add("7a. Acceptance Workflow Version", "PASS", workflow)
@@ -1914,7 +1930,7 @@ def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
     plan_path, _ = _find_latest(directory, PLAN_FILE_PATTERN)
     plan_text = _read(plan_path) if plan_path is not None else ""
     if plan_path is None and l0:
-        brief_path = directory / "TASK_BRIEF.md"
+        brief_path = directory / "TaskBrief.md"
         brief_text = _read(brief_path) if brief_path.is_file() else ""
         l0_contract = _parse_l0_contract(brief_text)
         plan_contracts = [l0_contract] if l0_contract else []
@@ -1947,7 +1963,7 @@ def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
     )
     if has_visual:
         errors.extend(
-            f"ACCEPTANCE 视觉证据：{error}"
+            f"Acceptance 视觉证据：{error}"
             for error in _check_visual_evidence_notes(text)
         )
     if errors:
@@ -1957,16 +1973,16 @@ def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
 
 
 def check_recon_report(directory: Path, report: Report) -> None:
-    path = directory / "RECON_REPORT.md"
+    path = directory / "ReconReport.md"
     if not path.is_file():
-        report.add("3. RECON_REPORT.md", "PASS", "未触发只读调查")
+        report.add("3. ReconReport.md", "PASS", "未触发只读调查")
         return
     text = _read(path)
     missing = [section for section in RECON_SECTIONS if not _has_heading(text, section)]
     if missing:
-        report.add("3. RECON_REPORT.md", "FAIL", f"缺少章节：{'; '.join(missing)}")
+        report.add("3. ReconReport.md", "FAIL", f"缺少章节：{'; '.join(missing)}")
     else:
-        report.add("3. RECON_REPORT.md", "PASS", "7 节齐全")
+        report.add("3. ReconReport.md", "PASS", "7 节齐全")
 
 
 def validate(task_dir: Path, mode: str, l0: bool = False) -> Report:
@@ -1993,7 +2009,7 @@ def validate(task_dir: Path, mode: str, l0: bool = False) -> Report:
     if l0:
         check_task_brief(task_dir, report, l0=True)
         check_plan_l0(task_dir, report)
-        approval = task_dir / "APPROVAL_RECORD.md"
+        approval = task_dir / "ApprovalRecord.md"
         if approval.is_file():
             check_approval_record(task_dir, report, task_dir.name, plan_ver)
         if mode in {"watchdog", "archive"}:
@@ -2020,38 +2036,38 @@ def validate(task_dir: Path, mode: str, l0: bool = False) -> Report:
 def list_required(mode: str, l0: bool = False) -> str:
     if l0:
         mode_items = {
-            "planner": ["TASK_BRIEF.md（L0 mini 即可）"],
-            "worker": ["TASK_BRIEF.md（L0 mini 即可）"],
-            "watchdog": ["TASK_BRIEF.md", "EXECUTION_REPORT_A0x.md"],
-            "archive": ["TASK_BRIEF.md", "EXECUTION_REPORT_A0x.md", "ACCEPTANCE.md"],
+            "planner": ["TaskBrief.md（L0 mini 即可）"],
+            "worker": ["TaskBrief.md（L0 mini 即可）"],
+            "watchdog": ["TaskBrief.md", "ExecutionReport-A0x.md"],
+            "archive": ["TaskBrief.md", "ExecutionReport-A0x.md", "Acceptance.md"],
         }
         lines = [
-            f"模式 {mode}（v4.0 L0）：PLAN/APPROVAL_RECORD/FEED_DROP 可省略；"
+            f"模式 {mode}（v4.0 L0）：Plan/ApprovalRecord/FeedDrop 可省略；"
             "若存在 PLAN，任意非 L0 计划均失败。"
         ]
         lines.extend(f"  - {item}" for item in mode_items[mode])
         return "\n".join(lines)
     common = [
-        "TASK_BRIEF.md",
-        "00_CONTEXT_MANIFEST.md（Workflow Version: v4.0）",
-        "FEED_DROP/（非空、映射与 SHA-256 存在）",
-        "PLAN_vNN.md（写入边界/AC/Test Plan）",
+        "TaskBrief.md",
+        "00-ContextManifest.md（Workflow Version: v4.0）",
+        "FeedDrop/（非空、映射与 SHA-256 存在）",
+        "Plan-vNN.md（写入边界/AC/Test Plan）",
     ]
     mode_items = {
         "planner": common,
-        "worker": common + ["APPROVAL_RECORD.md（PLAN 必须 APPROVED）"],
+        "worker": common + ["ApprovalRecord.md（PLAN 必须 APPROVED）"],
         "watchdog": common
-        + ["APPROVAL_RECORD.md（PLAN 必须 APPROVED）", "EXECUTION_REPORT_A0x.md"],
+        + ["ApprovalRecord.md（PLAN 必须 APPROVED）", "ExecutionReport-A0x.md"],
         "archive": common
         + [
-            "APPROVAL_RECORD.md（PLAN 必须 APPROVED）",
-            "EXECUTION_REPORT_A0x.md",
-            "ACCEPTANCE.md",
+            "ApprovalRecord.md（PLAN 必须 APPROVED）",
+            "ExecutionReport-A0x.md",
+            "Acceptance.md",
         ],
     }
     lines = [
         f"模式 {mode} 必查件（v4.0；目录 ^GD-\\d{{4}}-\\d{{4}}$；"
-        "RECON_REPORT.md 按需；watchdog/archive 自动审计 Git Diff）："
+        "ReconReport.md 按需；watchdog/archive 自动审计 Git Diff）："
     ]
     lines.extend(f"  - {item}" for item in mode_items[mode])
     return "\n".join(lines)
@@ -2059,7 +2075,7 @@ def list_required(mode: str, l0: bool = False) -> str:
 
 def add_validate_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Register validate subcommand arguments onto parser."""
-    parser.add_argument("task_dir", nargs="?", help="任务目录，如 AI_Context/TASKS/GD-2026-0001")
+    parser.add_argument("task_dir", nargs="?", help="任务目录，如 AgentContext/Tasks/GD-2026-0001")
     parser.add_argument(
         "--for",
         dest="mode",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage v4.0 FEED_DROP baselines and append-only NEED_FILES rounds."""
+"""Stage v4.0 FeedDrop baselines and append-only NeedFiles rounds."""
 
 from __future__ import annotations
 
@@ -18,8 +18,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+try:
+    from .lockfile import legacy_context_error
+except ImportError:  # pragma: no cover - direct script execution fallback
+    if str(Path(__file__).resolve().parents[1]) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from workflow_kit.lockfile import legacy_context_error
+
 TASK_DIR_PATTERN = re.compile(r"^GD-\d{4}-\d{4}$")
-ROUND_DIR_PATTERN = re.compile(r"^ROUND_(\d{2})$")
+ROUND_DIR_PATTERN = re.compile(r"^Round(\d{2})$")
 WORKFLOW_VERSION = "v4.0"
 MANIFEST_ENTRY_RE = re.compile(
     r"^\|\s*`(?P<staged>[^`]+)`\s*\|\s*(?P<layer>L[123])\s*\|"
@@ -47,8 +54,8 @@ TREE_EXCLUDED_NAMES = {
     ".ruff_cache",
     ".venv",
     "__pycache__",
-    "FEED_DROP",
-    "NEED_FILES",
+    "FeedDrop",
+    "NeedFiles",
     "Library",
     "Logs",
     "Temp",
@@ -98,13 +105,13 @@ class ManifestEntry:
 
 
 AUTO_FILES = (
-    AutoFile("AI_Context/PROJECT_OVERVIEW.md", "L1__PROJECT_OVERVIEW.md", "L1", True),
-    AutoFile("AI_Context/CODING_STANDARDS.md", "L1__CODING_STANDARDS.md", "L1", True),
-    AutoFile("AI_Context/BUILD_AND_TEST.md", "L1__BUILD_AND_TEST.md", "L1", True),
-    AutoFile("AI_Context/PROJECT_BOARD.md", "L2__PROJECT_BOARD.md", "L2", False),
-    AutoFile("AI_Context/ARCHITECTURE.md", "L2__ARCHITECTURE.md", "L2", True),
-    AutoFile("AI_Context/MODULE_MAP.md", "L2__MODULE_MAP.md", "L2", True),
-    AutoFile("AI_Context/DEPENDENCIES.md", "L2__DEPENDENCIES.md", "L2", False),
+    AutoFile("AgentContext/ProjectOverview.md", "L1-ProjectOverview.md", "L1", True),
+    AutoFile("AgentContext/CodingStandards.md", "L1-CodingStandards.md", "L1", True),
+    AutoFile("AgentContext/BuildAndTest.md", "L1-BuildAndTest.md", "L1", True),
+    AutoFile("AgentContext/ProjectBoard.md", "L2-ProjectBoard.md", "L2", False),
+    AutoFile("AgentContext/Architecture.md", "L2-Architecture.md", "L2", True),
+    AutoFile("AgentContext/ModuleMap.md", "L2-ModuleMap.md", "L2", True),
+    AutoFile("AgentContext/Dependencies.md", "L2-Dependencies.md", "L2", False),
 )
 
 
@@ -115,20 +122,26 @@ def _now() -> str:
 def _find_project_root(task_dir: Path) -> Path:
     task_dir = task_dir.resolve()
     for candidate in (task_dir, *task_dir.parents):
-        if (candidate / "AI_Context").is_dir() or (candidate / ".git").exists():
+        if (
+            (candidate / "AgentContext").is_dir()
+            or (candidate / "AI_Context").is_dir()
+            or (candidate / ".git").exists()
+        ):
             return candidate
-    raise StageError("无法从任务目录向上定位项目根（须存在 AI_Context/ 或 .git）")
+    raise StageError("无法从任务目录向上定位项目根（须存在 AgentContext/ 或 .git）")
 
 
 def _validate_task_dir(task_dir: Path, root: Path) -> Path:
+    if (legacy_msg := legacy_context_error(root)) is not None:
+        raise StageError(legacy_msg)
     resolved = task_dir.resolve()
-    tasks_root = (root / "AI_Context" / "TASKS").resolve()
+    tasks_root = (root / "AgentContext" / "Tasks").resolve()
     try:
         relative = resolved.relative_to(tasks_root)
     except ValueError as exc:
-        raise StageError(f"任务目录必须位于 {root / 'AI_Context' / 'TASKS'} 内") from exc
+        raise StageError(f"任务目录必须位于 {root / 'AgentContext' / 'Tasks'} 内") from exc
     if len(relative.parts) != 1 or not TASK_DIR_PATTERN.fullmatch(resolved.name):
-        raise StageError("任务目录必须直接位于 AI_Context/TASKS/ 下，并命名为 GD-YYYY-NNNN")
+        raise StageError("任务目录必须直接位于 AgentContext/Tasks/ 下，并命名为 GD-YYYY-NNNN")
     return resolved
 
 
@@ -168,8 +181,8 @@ def _resolve_source(root: Path, raw: str) -> tuple[Path, str]:
 
 
 def _manual_staged_name(source: str, chat_safe: bool) -> str:
-    flattened = source.replace("\\", "_").replace("/", "_")
-    staged = f"L3__{flattened}"
+    flattened = source.replace("\\", "-").replace("/", "-")
+    staged = f"L3-{flattened}"
     if chat_safe and Path(source).suffix.casefold() not in CHAT_SAFE_SUFFIXES:
         staged += ".txt"
     return staged
@@ -237,7 +250,7 @@ def _manifest_entries(manifest: Path) -> list[ManifestEntry]:
 
 def _require_current_manifest(manifest: Path) -> str:
     if not manifest.is_file():
-        raise StageError("--append 要求现有的 00_CONTEXT_MANIFEST.md")
+        raise StageError("--append 要求现有的 00-ContextManifest.md")
     text = manifest.read_text(encoding="utf-8")
     version_match = re.search(r"^- Workflow Version:\s*(\S+)\s*$", text, re.MULTILINE)
     if version_match is None or version_match.group(1) != WORKFLOW_VERSION:
@@ -249,15 +262,15 @@ def _require_current_manifest(manifest: Path) -> str:
 
 
 def _round_directories(task_dir: Path) -> list[tuple[int, Path]]:
-    root = task_dir / "NEED_FILES"
+    root = task_dir / "NeedFiles"
     if not root.exists():
         return []
     if root.is_symlink() or not root.is_dir():
-        raise StageError(f"NEED_FILES 必须是普通目录：{root}")
+        raise StageError(f"NeedFiles 必须是普通目录：{root}")
     rounds: list[tuple[int, Path]] = []
     for child in root.iterdir():
         if not child.is_dir():
-            raise StageError(f"NEED_FILES 只能包含 ROUND_NN 目录：{child.name}")
+            raise StageError(f"NeedFiles 只能包含 RoundNN 目录：{child.name}")
         match = ROUND_DIR_PATTERN.fullmatch(child.name)
         if match is None:
             raise StageError(f"非法补料轮目录：{child.name}")
@@ -268,7 +281,7 @@ def _round_directories(task_dir: Path) -> list[tuple[int, Path]]:
     expected = list(range(1, len(rounds) + 1))
     actual = [number for number, _ in rounds]
     if actual != expected:
-        raise StageError(f"补料轮次必须从 ROUND_01 连续编号，当前为 {actual}")
+        raise StageError(f"补料轮次必须从 Round01 连续编号，当前为 {actual}")
     return rounds
 
 
@@ -330,12 +343,14 @@ def _assert_manifest_profile(
 
 
 def _profile_identity(root: Path) -> tuple[str, str]:
-    profile_path = root / "AI_Context" / "WORKFLOW_PROFILE.toml"
-    lock_path = root / "AI_Context" / "WORKFLOW_LOCK.toml"
+    if (legacy_msg := legacy_context_error(root)) is not None:
+        raise StageError(legacy_msg)
+    profile_path = root / "AgentContext" / "WorkflowProfile.toml"
+    lock_path = root / "AgentContext" / "WorkflowLock.toml"
     if not profile_path.is_file() or not lock_path.is_file():
         raise StageError(
-            "v4.0 任务要求 AI_Context/WORKFLOW_PROFILE.toml 与 "
-            "AI_Context/WORKFLOW_LOCK.toml；请先用 scripts/workflow-cli.py 装配项目"
+            "v4.0 任务要求 AgentContext/WorkflowProfile.toml 与 "
+            "AgentContext/WorkflowLock.toml；请先用 scripts/workflow-cli.py 装配项目"
         )
     try:
         profile = tomllib.loads(profile_path.read_text(encoding="utf-8"))
@@ -344,24 +359,24 @@ def _profile_identity(root: Path) -> tuple[str, str]:
         raise StageError(f"读取 workflow profile/lock 失败：{exc}") from exc
     if profile.get("workflow_version") != WORKFLOW_VERSION:
         raise StageError(
-            f"WORKFLOW_PROFILE.toml 必须声明 workflow_version = {WORKFLOW_VERSION}"
+            f"WorkflowProfile.toml 必须声明 workflow_version = {WORKFLOW_VERSION}"
         )
     if lock.get("workflow_version") != WORKFLOW_VERSION:
         raise StageError(
-            f"WORKFLOW_LOCK.toml 必须声明 workflow_version = {WORKFLOW_VERSION}"
+            f"WorkflowLock.toml 必须声明 workflow_version = {WORKFLOW_VERSION}"
         )
     profile_hash = lock.get("profile_hash")
     if not isinstance(profile_hash, str) or not re.fullmatch(
         r"sha256:[0-9a-f]{64}", profile_hash
     ):
-        raise StageError("WORKFLOW_LOCK.toml 缺少合法 profile_hash")
+        raise StageError("WorkflowLock.toml 缺少合法 profile_hash")
     layer_versions = lock.get("layer_versions")
     if (
         not isinstance(layer_versions, list)
         or not layer_versions
         or not all(isinstance(item, str) and "@" in item for item in layer_versions)
     ):
-        raise StageError("WORKFLOW_LOCK.toml 缺少合法 layer_versions")
+        raise StageError("WorkflowLock.toml 缺少合法 layer_versions")
     return " + ".join(layer_versions), profile_hash
 
 
@@ -444,7 +459,7 @@ def _project_tree(root: Path) -> tuple[list[str], bool]:
             for file_name in sorted(files):
                 if (
                     file_name in TREE_EXCLUDED_NAMES
-                    or file_name == "00_CONTEXT_MANIFEST.md"
+                    or file_name == "00-ContextManifest.md"
                     or _is_sensitive(Path(file_name))
                 ):
                     continue
@@ -476,7 +491,7 @@ def _manifest_text(
         else "不在 4,096–8,000 隐式缓存甜点区"
     )
     lines = [
-        f"# 00 CONTEXT MANIFEST — {task_id}",
+        f"# 00-ContextManifest — {task_id}",
         "",
         f"- Workflow Version: {WORKFLOW_VERSION}",
         f"- Project Profile: {project_profile}",
@@ -526,7 +541,7 @@ def _manifest_text(
             "## Explicit Exclusions",
             "",
             "- `.git/`、`.venv/`、各类缓存、`Library/`、`Temp/`、`Logs/`、`logs/`、`tmp/`",
-            "- 所有 `FEED_DROP/`、`NEED_FILES/` 物理投喂箱及本 Manifest 自身",
+            "- 所有 `FeedDrop/`、`NeedFiles/` 物理投喂箱及本 Manifest 自身",
             "- 未通过 `--files` / `--from-list` 选择的业务文件",
             "- `.env`、`.env.*`（`.env.example` 除外）、`*.key`、`*.pem` 与名称含 secret/credential 的文件",
         ]
@@ -534,7 +549,7 @@ def _manifest_text(
     if warnings:
         lines.extend(["", "## Warnings", ""])
         lines.extend(f"- {warning}" for warning in warnings)
-    lines.extend(["", "## NEED_FILES Round Index"])
+    lines.extend(["", "## NeedFiles Round Index"])
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -547,12 +562,12 @@ def _round_section_text(
     files: list[StagedFile],
 ) -> str:
     lines = [
-        f"### ROUND_{round_number:02d}",
+        f"### Round{round_number:02d}",
         "",
         f"- Created At: {created_at}",
         f"- Reason: {reason}",
         f"- Source Commit: {source_commit}",
-        f"- Round Manifest: `NEED_FILES/ROUND_{round_number:02d}/ROUND_MANIFEST.md`",
+        f"- Round Manifest: `NeedFiles/Round{round_number:02d}/RoundManifest.md`",
         "",
         "| 暂存名 | 层级 | 原路径 | 估算 Token | SHA-256 |",
         "| --- | --- | --- | ---: | --- |",
@@ -578,7 +593,7 @@ def _round_manifest_text(
     profile_hash: str,
 ) -> str:
     lines = [
-        f"# NEED_FILES ROUND_{round_number:02d} — {task_id}\n\n"
+        f"# NeedFiles Round{round_number:02d} — {task_id}\n\n"
         f"- Workflow Version: {WORKFLOW_VERSION}\n"
         f"- Project Profile: {project_profile}\n"
         f"- Profile Hash: {profile_hash}\n"
@@ -650,9 +665,9 @@ def _updated_manifest_text(
             count=1,
             flags=re.MULTILINE,
         )
-    marker = "## NEED_FILES Round Index"
+    marker = "## NeedFiles Round Index"
     if marker not in updated:
-        raise StageError("现有 Manifest 缺少 NEED_FILES Round Index 段")
+        raise StageError("现有 Manifest 缺少 NeedFiles Round Index 段")
     return updated.rstrip() + "\n\n" + round_section.rstrip() + "\n"
 
 
@@ -686,14 +701,14 @@ def _stage_round(
     reason_value = (reason or "").strip()
     if not reason_value:
         raise StageError("--append 必须用 --reason 说明本轮直接解决的未知项")
-    manifest_path = task_dir / "00_CONTEXT_MANIFEST.md"
+    manifest_path = task_dir / "00-ContextManifest.md"
     project_profile, profile_hash = _profile_identity(root)
     existing_manifest = _require_current_manifest(manifest_path)
     _assert_manifest_profile(existing_manifest, project_profile, profile_hash)
     base_commit = _manifest_base_commit(existing_manifest)
-    feed_drop = task_dir / "FEED_DROP"
+    feed_drop = task_dir / "FeedDrop"
     if not feed_drop.is_dir() or not any(path.is_file() for path in feed_drop.iterdir()):
-        raise StageError("--append 要求现有的非空 FEED_DROP 基线")
+        raise StageError("--append 要求现有的非空 FeedDrop 基线")
 
     selected = list(files)
     if from_list:
@@ -737,10 +752,10 @@ def _stage_round(
         )
     round_number = len(rounds) + 1
     if round_number > 99:
-        raise StageError("补料轮次超过 ROUND_99，请拆分任务")
-    need_files = task_dir / "NEED_FILES"
+        raise StageError("补料轮次超过 Round99，请拆分任务")
+    need_files = task_dir / "NeedFiles"
     need_files.mkdir(exist_ok=True)
-    round_dir = need_files / f"ROUND_{round_number:02d}"
+    round_dir = need_files / f"Round{round_number:02d}"
     if round_dir.exists():
         raise StageError(f"补料轮目录已存在：{round_dir.name}")
 
@@ -748,7 +763,7 @@ def _stage_round(
     source_commit = _git_head(root)
     warnings: list[str] = []
     staged_files: list[StagedFile] = []
-    temporary_round = Path(tempfile.mkdtemp(prefix=f".ROUND_{round_number:02d}_", dir=need_files))
+    temporary_round = Path(tempfile.mkdtemp(prefix=f".Round{round_number:02d}_", dir=need_files))
     manifest_written = False
     try:
         for staged_name, layer, source_path, tokens, digest in added_specs:
@@ -775,7 +790,7 @@ def _stage_round(
             project_profile=project_profile,
             profile_hash=profile_hash,
         )
-        (temporary_round / "ROUND_MANIFEST.md").write_text(
+        (temporary_round / "RoundManifest.md").write_text(
             round_manifest, encoding="utf-8"
         )
         temporary_round.replace(round_dir)
@@ -794,7 +809,7 @@ def _stage_round(
             round_section=round_section,
             new_files=staged_files,
         )
-        temporary_manifest = task_dir / ".00_CONTEXT_MANIFEST.md.tmp"
+        temporary_manifest = task_dir / ".00-ContextManifest.md.tmp"
         temporary_manifest.write_text(updated_manifest, encoding="utf-8")
         temporary_manifest.replace(manifest_path)
         manifest_written = True
@@ -834,7 +849,7 @@ def _stage_round(
         "mode": "need-files",
         "round": round_number,
         "manifest": manifest_path.relative_to(root).as_posix(),
-        "round_manifest": (round_dir / "ROUND_MANIFEST.md").relative_to(root).as_posix(),
+        "round_manifest": (round_dir / "RoundManifest.md").relative_to(root).as_posix(),
         "feed_drop": feed_drop.relative_to(root).as_posix(),
         "files": [item.to_json() for item in staged_files],
         "duplicates": duplicates,
@@ -878,7 +893,7 @@ def stage(
             chat_safe=chat_safe,
             budget_limit=budget_limit,
         )
-    manifest_path = task_dir / "00_CONTEXT_MANIFEST.md"
+    manifest_path = task_dir / "00-ContextManifest.md"
     if manifest_path.is_file():
         _manifest_round_count(manifest_path)
         _assert_manifest_profile(
@@ -890,9 +905,9 @@ def stage(
         _manifest_round_count(manifest_path) if manifest_path.is_file() else 0
     )
     if _round_directories(task_dir) or manifest_rounds > 0:
-        raise StageError("已有 NEED_FILES 补料轮，禁止重建基线；请新建任务或使用 --append")
+        raise StageError("已有 NeedFiles 补料轮，禁止重建基线；请新建任务或使用 --append")
 
-    feed_drop = task_dir / "FEED_DROP"
+    feed_drop = task_dir / "FeedDrop"
 
     selected = list(files)
     if from_list:
@@ -938,7 +953,7 @@ def stage(
 
     if feed_drop.exists() and feed_drop.is_symlink():
         raise StageError(f"拒绝替换符号链接目录：{feed_drop}")
-    temporary_feed = Path(tempfile.mkdtemp(prefix=".FEED_DROP_", dir=task_dir))
+    temporary_feed = Path(tempfile.mkdtemp(prefix=".FeedDrop_", dir=task_dir))
     try:
         staged_files: list[StagedFile] = []
         for staged_name, layer, source_path in all_specs:
@@ -959,7 +974,7 @@ def stage(
         recent_text, recent_warnings = _git_recent_context(root, git_diff)
         warnings.extend(recent_warnings)
         if recent_text:
-            recent_path = temporary_feed / "L3__git_recent_context.txt"
+            recent_path = temporary_feed / "L3-git-recent-context.txt"
             recent_path.write_text(recent_text, encoding="utf-8")
             staged_files.append(
                 StagedFile(
@@ -1046,13 +1061,13 @@ def _non_negative_int(value: str) -> int:
 
 def add_stage_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Register stage subcommand arguments onto parser."""
-    parser.add_argument("task_dir", help="任务目录，如 AI_Context/TASKS/GD-2026-0001")
+    parser.add_argument("task_dir", help="任务目录，如 AgentContext/Tasks/GD-2026-0001")
     parser.add_argument("--files", nargs="+", default=[], help="加入 L3 的源文件")
     parser.add_argument("--from-list", help="源文件清单文本")
     parser.add_argument(
         "--append",
         action="store_true",
-        help="追加下一个 NEED_FILES/ROUND_NN 补料轮",
+        help="追加下一个 NeedFiles/RoundNN 补料轮",
     )
     parser.add_argument(
         "--reason",
@@ -1083,7 +1098,7 @@ def add_stage_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentPar
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="生成 FEED_DROP 基线与 NEED_FILES 补料轮"
+        description="生成 FeedDrop 基线与 NeedFiles 补料轮"
     )
     return add_stage_arguments(parser)
 

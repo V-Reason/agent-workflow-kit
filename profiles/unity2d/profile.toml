@@ -39,13 +39,13 @@ block_id = "unity2d"
 [[actions]]
 type = "managed_block"
 source = "blocks/BUILD_AND_TEST.md"
-target = "AI_Context/BUILD_AND_TEST.md"
+target = "AgentContext/BuildAndTest.md"
 block_id = "unity2d"
 
 [[actions]]
 type = "managed_block"
 source = "blocks/CODING_STANDARDS.md"
-target = "AI_Context/CODING_STANDARDS.md"
+target = "AgentContext/CodingStandards.md"
 block_id = "unity2d"
 
 [[actions]]

@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
+import subprocess
 from typing import Any
 
 from . import KIT_VERSION, WORKFLOW_VERSION
 from .errors import DoctorError, UsageError
-from .lockfile import ManagedFileRecord, SeededFileRecord, read_lock, read_profile
-from .merge import extract_managed_block, sha256_bytes, target_path
+from .lockfile import (
+    ManagedFileRecord,
+    SeededFileRecord,
+    legacy_context_error,
+    read_lock,
+    read_profile,
+)
+from .merge import extract_managed_block, has_git_lfs, sha256_bytes, target_path
 
 _EXPECTED_SKILLS = {
     "game-systems-designer",
@@ -120,9 +128,9 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
     if lock.kit_version != KIT_VERSION:
         warnings.append(f"kit 版本为 {lock.kit_version}，当前为 {KIT_VERSION}")
     if tuple(profile.layers) != tuple(lock.layers):
-        errors.append("WORKFLOW_PROFILE layers 与 WORKFLOW_LOCK layers 不一致")
+        errors.append("WorkflowProfile layers 与 WorkflowLock layers 不一致")
     if profile.name != lock.project_name:
-        errors.append("WORKFLOW_PROFILE name 与 WORKFLOW_LOCK project_name 不一致")
+        errors.append("WorkflowProfile name 与 WorkflowLock project_name 不一致")
 
     for record in lock.files:
         state = _managed_record_state(project_root, record)
@@ -135,12 +143,12 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
         try:
             target_path(project_root, seeded.path)
         except UsageError as exc:
-            errors.append(f"WORKFLOW_LOCK.toml seeded_files 非法路径：{exc}")
+            errors.append(f"WorkflowLock.toml seeded_files 非法路径：{exc}")
 
     required = [
         "AGENTS.md",
-        "AI_Context/PROJECT_BOARD.md",
-        "AI_Context/TASKS/_templates/TASK_BRIEF.md",
+        "AgentContext/ProjectBoard.md",
+        "AgentContext/Tasks/Templates/TaskBrief.md",
         "scripts/workflow-cli.py",
         "scripts/workflow_kit/stage_context.py",
         "scripts/workflow_kit/validate_handover.py",
@@ -168,14 +176,35 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
         ):
             if not (project_root / relative).exists():
                 errors.append(f"Unity 项目标记缺失：{relative}")
+        if profile.git_lfs:
+            attrs = project_root / ".gitattributes"
+            if not attrs.is_file() or "filter=lfs" not in attrs.read_text(
+                encoding="utf-8", errors="replace"
+            ):
+                errors.append(".gitattributes 缺少 Unity Git LFS 规则（filter=lfs）")
+            if (project_root / ".git").exists():
+                if not has_git_lfs():
+                    warnings.append("已启用 git_lfs 但本机未检测到 git-lfs")
+                elif shutil.which("git") is not None:
+                    check = subprocess.run(
+                        ["git", "-C", str(project_root), "config", "--get", "filter.lfs.smudge"],
+                        text=True,
+                        encoding="utf-8",
+                        capture_output=True,
+                        check=False,
+                    )
+                    if check.returncode != 0 or not check.stdout.strip():
+                        warnings.append(
+                            "Git LFS 过滤器未启用；请运行 git lfs install --local"
+                        )
 
     if "python" in lock.layers:
         pyproject = project_root / "pyproject.toml"
         if pyproject.is_file():
             text = pyproject.read_text(encoding="utf-8", errors="replace")
-            if "AI_Context" not in text:
+            if "AgentContext" not in text:
                 warnings.append(
-                    "pyproject.toml 未显式排除 AI_Context；请人工确认 Ruff/mypy/pytest 隔离"
+                    "pyproject.toml 未显式排除 AgentContext；请人工确认 Ruff/mypy/pytest 隔离"
                 )
 
     return {

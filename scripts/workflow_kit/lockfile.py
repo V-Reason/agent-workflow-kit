@@ -12,8 +12,31 @@ from typing import Any
 from . import LOCK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, WORKFLOW_VERSION
 from .errors import UsageError
 
-PROFILE_PATH = "AI_Context/WORKFLOW_PROFILE.toml"
-LOCK_PATH = "AI_Context/WORKFLOW_LOCK.toml"
+PROFILE_PATH = "AgentContext/WorkflowProfile.toml"
+LOCK_PATH = "AgentContext/WorkflowLock.toml"
+LEGACY_DIR = "AI_Context"
+LEGACY_PROFILE_PATH = "AI_Context/WORKFLOW_PROFILE.toml"
+LEGACY_LOCK_PATH = "AI_Context/WORKFLOW_LOCK.toml"
+
+
+def legacy_context_error(project_root: Path) -> str | None:
+    """Return an explicit migration hint if an older AI_Context layout is present."""
+    if (project_root / PROFILE_PATH).is_file() or (project_root / LOCK_PATH).is_file():
+        return None
+    if (project_root / "AgentContext").is_dir():
+        return None
+    if (
+        (project_root / LEGACY_PROFILE_PATH).is_file()
+        or (project_root / LEGACY_LOCK_PATH).is_file()
+        or (project_root / LEGACY_DIR).is_dir()
+    ):
+        return (
+            "检测到旧版 AI_Context/ 目录布局；当前版本已切换为 AgentContext/"
+            "（WorkflowProfile.toml / WorkflowLock.toml 及 PascalCase 命名）。"
+            "请先将 AI_Context/ 迁移并重命名为 AgentContext/ 后再执行"
+            "（详见 docs/MigrationV3.1ToV4.0.md）。"
+        )
+    return None
 
 
 def _toml_string(value: str) -> str:
@@ -30,6 +53,7 @@ class ProjectProfile:
     layers: tuple[str, ...]
     variables: dict[str, str] = field(default_factory=dict)
     git_track_workflow: bool = True
+    git_lfs: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,6 +96,8 @@ def render_profile(profile: ProjectProfile) -> str:
     ]
     if not profile.git_track_workflow:
         lines.append("git_track_workflow = false")
+    if profile.git_lfs:
+        lines.append("git_lfs = true")
     lines.extend(
         [
             "",
@@ -122,13 +148,16 @@ def render_lock(lock: WorkflowLock) -> str:
 def read_profile(project_root: Path) -> ProjectProfile:
     path = project_root / PROFILE_PATH
     if not path.is_file():
+        legacy_msg = legacy_context_error(project_root)
+        if legacy_msg:
+            raise UsageError(legacy_msg)
         raise UsageError(f"项目未装配 v4.0 workflow profile：{path}")
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
-        raise UsageError(f"WORKFLOW_PROFILE.toml 无效：{exc}") from exc
+        raise UsageError(f"WorkflowProfile.toml 无效：{exc}") from exc
     if data.get("schema_version") != PROFILE_SCHEMA_VERSION:
-        raise UsageError("WORKFLOW_PROFILE.toml schema_version 不兼容")
+        raise UsageError("WorkflowProfile.toml schema_version 不兼容")
     if data.get("workflow_version") != WORKFLOW_VERSION:
         raise UsageError(
             f"项目 workflow_version 必须是 {WORKFLOW_VERSION}，"
@@ -137,41 +166,48 @@ def read_profile(project_root: Path) -> ProjectProfile:
     name = data.get("name")
     layers = data.get("layers")
     git_track_workflow = data.get("git_track_workflow", True)
+    git_lfs = data.get("git_lfs", False)
     parameters = data.get("parameters", {})
     if not isinstance(name, str) or not name.strip():
-        raise UsageError("WORKFLOW_PROFILE.toml name 必须是非空字符串")
+        raise UsageError("WorkflowProfile.toml name 必须是非空字符串")
     if not isinstance(layers, list) or not all(isinstance(item, str) for item in layers):
-        raise UsageError("WORKFLOW_PROFILE.toml layers 必须是字符串数组")
+        raise UsageError("WorkflowProfile.toml layers 必须是字符串数组")
     if not isinstance(git_track_workflow, bool):
-        raise UsageError("WORKFLOW_PROFILE.toml git_track_workflow 必须是布尔值")
+        raise UsageError("WorkflowProfile.toml git_track_workflow 必须是布尔值")
+    if not isinstance(git_lfs, bool):
+        raise UsageError("WorkflowProfile.toml git_lfs 必须是布尔值")
     if not isinstance(parameters, dict) or not all(
         isinstance(key, str) and isinstance(value, str)
         for key, value in parameters.items()
     ):
-        raise UsageError("WORKFLOW_PROFILE.toml parameters 必须是字符串键值表")
+        raise UsageError("WorkflowProfile.toml parameters 必须是字符串键值表")
     return ProjectProfile(
         name=name,
         layers=tuple(layers),
         variables=dict(parameters),
         git_track_workflow=git_track_workflow,
+        git_lfs=git_lfs,
     )
 
 
 def read_lock(project_root: Path) -> WorkflowLock:
     path = project_root / LOCK_PATH
     if not path.is_file():
+        legacy_msg = legacy_context_error(project_root)
+        if legacy_msg:
+            raise UsageError(legacy_msg)
         raise UsageError(f"项目缺少 workflow lock：{path}")
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
-        raise UsageError(f"WORKFLOW_LOCK.toml 无效：{exc}") from exc
+        raise UsageError(f"WorkflowLock.toml 无效：{exc}") from exc
     if data.get("schema_version") != LOCK_SCHEMA_VERSION:
-        raise UsageError("WORKFLOW_LOCK.toml schema_version 不兼容")
+        raise UsageError("WorkflowLock.toml schema_version 不兼容")
     profile_hash = data.get("profile_hash")
     if not isinstance(profile_hash, str) or re.fullmatch(
         r"sha256:[0-9a-f]{64}", profile_hash
     ) is None:
-        raise UsageError("WORKFLOW_LOCK.toml profile_hash 非法")
+        raise UsageError("WorkflowLock.toml profile_hash 非法")
     layers = data.get("layers", [])
     layer_versions = data.get("layer_versions", [])
     if (
@@ -180,11 +216,11 @@ def read_lock(project_root: Path) -> WorkflowLock:
         or len(layers) != len(layer_versions)
         or not all(isinstance(value, str) for value in layers + layer_versions)
     ):
-        raise UsageError("WORKFLOW_LOCK.toml layers/layer_versions 不一致")
+        raise UsageError("WorkflowLock.toml layers/layer_versions 不一致")
     files: list[ManagedFileRecord] = []
     for item in data.get("managed_files", []):
         if not isinstance(item, dict):
-            raise UsageError("WORKFLOW_LOCK.toml managed_files 项必须是表")
+            raise UsageError("WorkflowLock.toml managed_files 项必须是表")
         files.append(
             ManagedFileRecord(
                 path=str(item["path"]),
@@ -204,7 +240,7 @@ def read_lock(project_root: Path) -> WorkflowLock:
     seeded_files: list[SeededFileRecord] = []
     for item in data.get("seeded_files", []):
         if not isinstance(item, dict):
-            raise UsageError("WORKFLOW_LOCK.toml seeded_files 项必须是表")
+            raise UsageError("WorkflowLock.toml seeded_files 项必须是表")
         seeded_files.append(
             SeededFileRecord(
                 path=str(item["path"]),

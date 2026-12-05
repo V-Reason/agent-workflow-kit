@@ -308,6 +308,7 @@ def profile_fingerprint(
     variables: dict[str, str],
     *,
     git_track_workflow: bool = True,
+    git_lfs: bool = False,
 ) -> str:
     payload: dict[str, Any] = {
         "workflow_version": WORKFLOW_VERSION,
@@ -316,6 +317,8 @@ def profile_fingerprint(
     }
     if not git_track_workflow:
         payload["git_track_workflow"] = False
+    if git_lfs:
+        payload["git_lfs"] = True
     encoded = json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")

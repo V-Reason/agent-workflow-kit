@@ -17,6 +17,7 @@ from .lockfile import (
     ProjectProfile,
     SeededFileRecord,
     WorkflowLock,
+    legacy_context_error,
     lock_by_key,
     render_lock,
     render_profile,
@@ -28,6 +29,7 @@ from .merge import (
     extract_managed_block,
     git_worktree_dirty,
     is_sensitive_path,
+    marker_lines,
     merge_json_missing,
     normalize_relpath,
     remove_managed_block,
@@ -96,6 +98,7 @@ class AssemblyResult:
     diffs: dict[str, str] = field(default_factory=dict)
     seeded_diffs: dict[str, str] = field(default_factory=dict)
     git_track_workflow: bool = True
+    git_lfs: bool = False
     dry_run: bool = False
 
     @property
@@ -112,6 +115,7 @@ class AssemblyResult:
             "layers": self.layers,
             "profile_hash": self.profile_hash,
             "git_track_workflow": self.git_track_workflow,
+            "git_lfs": self.git_lfs,
             "changes": self.changes,
             "additions": self.additions,
             "updates": self.updates,
@@ -210,7 +214,9 @@ def _validate_profile_detection(
     for profile in layers:
         if profile.id in {"core", "generic"}:
             continue
-        if profile.id.startswith("python") and mode == "create":
+        if profile.id.startswith("python") and mode in {"create", "reinstall"}:
+            continue
+        if profile.create_only and mode == "reinstall":
             continue
         if profile.detects(project_root):
             continue
@@ -295,7 +301,7 @@ def _workflow_gitignore_fragment(layer_ids: tuple[str, ...] | list[str]) -> str:
     lines = [
         "# Agent Workflow Kit v4.0：由装配选项关闭 Git 追踪 AI 工作流相关文件",
         "/AGENTS.md",
-        "/AI_Context/",
+        "/AgentContext/",
         "/.agents/skills/",
         "/scripts/workflow-cli.py",
         "/scripts/workflow_kit/",
@@ -310,6 +316,53 @@ def _workflow_gitignore_fragment(layer_ids: tuple[str, ...] | list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _unity_git_lfs_fragment() -> str:
+    """Build .gitattributes LFS tracking rules for Unity binary assets."""
+    patterns = (
+        "*.png",
+        "*.jpg",
+        "*.jpeg",
+        "*.tga",
+        "*.psd",
+        "*.tif",
+        "*.tiff",
+        "*.gif",
+        "*.bmp",
+        "*.exr",
+        "*.hdr",
+        "*.webp",
+        "*.wav",
+        "*.mp3",
+        "*.ogg",
+        "*.aif",
+        "*.aiff",
+        "*.mp4",
+        "*.mov",
+        "*.webm",
+        "*.fbx",
+        "*.obj",
+        "*.blend",
+        "*.dae",
+        "*.ttf",
+        "*.otf",
+        "*.woff",
+        "*.woff2",
+        "*.dll",
+        "*.exe",
+        "*.so",
+        "*.a",
+        "*.dylib",
+        "*.bundle",
+        "*.cubemap",
+        "*.unitypackage",
+        "*.zip",
+        "*.7z",
+    )
+    lines = ["# Agent Workflow Kit v4.0：Unity 二进制资产 Git LFS 规则"]
+    lines.extend(f"{pattern} filter=lfs diff=lfs merge=lfs -text" for pattern in patterns)
+    return "\n".join(lines) + "\n"
+
+
 def _prune_empty_parents(directory: Path, stop_at: Path) -> None:
     current = directory
     resolved_stop = stop_at.resolve()
@@ -321,7 +374,7 @@ def _prune_empty_parents(directory: Path, stop_at: Path) -> None:
         current = current.parent
 
 
-def _apply_changes(
+def apply_changes(
     project_root: Path,
     changes: dict[str, bytes],
     deletions: set[str] | None = None,
@@ -371,11 +424,14 @@ def assemble_project(
     update_seeded: bool = False,
     include_diff: bool = False,
     git_track_workflow: bool = True,
+    git_lfs: bool = False,
     old_lock: WorkflowLock | None = None,
 ) -> AssemblyResult:
     kit_root = kit_root.resolve()
     project_root = project_root.resolve()
-    if mode not in {"create", "attach", "sync"}:
+    if mode != "reinstall" and (legacy_msg := legacy_context_error(project_root)) is not None:
+        raise UsageError(legacy_msg)
+    if mode not in {"create", "attach", "sync", "reinstall"}:
         raise UsageError(f"未知装配模式：{mode}")
     project_name = (name or project_root.name).strip()
     if not project_name:
@@ -385,7 +441,12 @@ def assemble_project(
     registry = discover_profiles(kit_root, extra_profile_roots)
     layers = expand_layers(layer_ids, registry)
     if mode == "attach":
-        create_only = [profile.id for profile in layers if profile.create_only]
+        already_installed = set(old_lock.layers) if old_lock is not None else set()
+        create_only = [
+            profile.id
+            for profile in layers
+            if profile.create_only and profile.id not in already_installed
+        ]
         if create_only:
             joined_layers = ",".join(profile.id for profile in layers)
             raise UsageError(
@@ -394,6 +455,9 @@ def assemble_project(
                 + f"；若为新建空项目，请改用：`workflow-cli.py create <path> --layers {joined_layers}`"
             )
     _validate_profile_detection(project_root, layers, mode)
+    ordered_layer_ids = [profile.id for profile in layers]
+    if git_lfs and "unity2d" not in ordered_layer_ids:
+        raise UsageError("--git-lfs 仅适用于包含 unity2d 的项目")
 
     if mode != "create" and not project_root.is_dir():
         raise UsageError(f"目标项目不存在：{project_root}")
@@ -408,7 +472,10 @@ def assemble_project(
         )
 
     profile_hash = profile_fingerprint(
-        layers, effective_variables, git_track_workflow=git_track_workflow
+        layers,
+        effective_variables,
+        git_track_workflow=git_track_workflow,
+        git_lfs=git_lfs,
     )
     old_records = lock_by_key(old_lock)
     old_seeded_records = seeded_by_path(old_lock)
@@ -468,6 +535,7 @@ def assemble_project(
         layer_id: str,
         action_key: str,
         protected_change: bool = False,
+        preserve_existing_seeded: bool = False,
     ) -> None:
         relative = normalize_relpath(relative)
         key = (relative, "")
@@ -494,9 +562,15 @@ def assemble_project(
                     path=relative, sha256=content_hash, layers=(layer_id,)
                 )
                 return
+            if mode == "reinstall" and update_seeded and not preserve_existing_seeded:
+                set_current(relative, content)
+                seeded_records[relative] = SeededFileRecord(
+                    path=relative, sha256=content_hash, layers=(layer_id,)
+                )
+                return
             old_seeded = old_seeded_records.get(relative)
             if old_seeded is not None and sha256_bytes(existing) == old_seeded.sha256:
-                if update_seeded:
+                if update_seeded and not preserve_existing_seeded:
                     set_current(relative, content)
                     seeded_records[relative] = SeededFileRecord(
                         path=relative, sha256=content_hash, layers=(layer_id,)
@@ -531,6 +605,8 @@ def assemble_project(
             set_current(relative, content)
         elif existing == content:
             skipped.add(relative)
+        elif mode == "reinstall":
+            set_current(relative, content)
         elif mode == "attach" and old_lock is None:
             conflicts.append(f"{relative}: 现有文件与 {ownership} 内容不同")
         else:
@@ -561,7 +637,8 @@ def assemble_project(
             decode_text(existing, target_base) if existing is not None else None
         )
         if (
-            old_lock is not None
+            mode != "reinstall"
+            and old_lock is not None
             and existing_text is not None
             and key in old_records
             and old_records[key].block_id
@@ -587,8 +664,19 @@ def assemble_project(
                 existing_text, target_base, block_id, fragment
             )
         except UsageError as exc:
-            conflicts.append(str(exc))
-            return
+            if mode == "reinstall" and existing_text is not None:
+                begin_line, end_line = marker_lines(target_base, block_id)
+                cleaned = "\n".join(
+                    line
+                    for line in existing_text.replace("\r\n", "\n").splitlines()
+                    if line.strip() not in {begin_line, end_line}
+                )
+                merged_text = apply_managed_block(
+                    cleaned or None, target_base, block_id, fragment
+                )
+            else:
+                conflicts.append(str(exc))
+                return
         rendered = merged_text.encode("utf-8")
         if existing == rendered:
             skipped.add(target_base)
@@ -631,6 +719,7 @@ def assemble_project(
                     action_key,
                     protected_change=action_type == "json_merge"
                     or bool(action.get("protected", False)),
+                    preserve_existing_seeded=profile.create_only,
                 )
                 continue
 
@@ -657,6 +746,7 @@ def assemble_project(
                         profile.id,
                         f"{profile.id}:copy_tree:{target_base}:{relative_to_source.as_posix()}",
                         protected_change=bool(action.get("protected", False)),
+                        preserve_existing_seeded=profile.create_only,
                     )
                 continue
 
@@ -680,13 +770,20 @@ def assemble_project(
             raise UsageError(f"未实现 action type：{action_type}")
 
     if not git_track_workflow:
-        ordered_layer_ids = [profile.id for profile in layers]
         apply_managed_block_entry(
             ".gitignore",
             "core:git-ignore-workflow",
             _workflow_gitignore_fragment(ordered_layer_ids),
             "core",
             "core:managed_block:.gitignore:git-ignore-workflow",
+        )
+    if git_lfs:
+        apply_managed_block_entry(
+            ".gitattributes",
+            "unity2d:git-lfs",
+            _unity_git_lfs_fragment(),
+            "unity2d",
+            "unity2d:managed_block:.gitattributes:git-lfs",
         )
 
     def required_exists(relative: str) -> bool:
@@ -712,7 +809,7 @@ def assemble_project(
             if existing is None:
                 continue
             if old_record.ownership == "KIT_OWNED":
-                if sha256_bytes(existing) == old_record.sha256:
+                if mode == "reinstall" or sha256_bytes(existing) == old_record.sha256:
                     mark_deleted(old_record.path)
                 else:
                     conflicts.append(
@@ -725,9 +822,11 @@ def assemble_project(
                         existing_text, old_record.path, old_record.block_id
                     )
                 except UsageError as exc:
-                    conflicts.append(str(exc))
-                    continue
-                if (
+                    if mode != "reinstall":
+                        conflicts.append(str(exc))
+                        continue
+                    current_fragment = None
+                if mode != "reinstall" and (
                     current_fragment is None
                     or sha256_bytes(current_fragment.encode("utf-8"))
                     != old_record.fragment_sha256
@@ -736,10 +835,14 @@ def assemble_project(
                         f"{old_record.path}: 废弃托管块 {old_record.block_id} 已被用户修改或缺失"
                     )
                     continue
-                updated_text = remove_managed_block(
-                    existing_text, old_record.path, old_record.block_id
-                )
-                set_current(old_record.path, updated_text.encode("utf-8"))
+                if current_fragment is not None:
+                    updated_text = remove_managed_block(
+                        existing_text, old_record.path, old_record.block_id
+                    )
+                    set_current(old_record.path, updated_text.encode("utf-8"))
+
+    if mode == "reinstall":
+        mark_deleted("AgentContext/WorkflowConflicts.md")
 
     for profile in layers:
         for required in profile.required_paths:
@@ -755,12 +858,18 @@ def assemble_project(
             layers=tuple(profile.id for profile in layers),
             variables=effective_variables,
             git_track_workflow=git_track_workflow,
+            git_lfs=git_lfs,
         )
     ).encode("utf-8")
     existing_profile = (
         profile_file_path.read_bytes() if profile_file_path.is_file() else None
     )
-    if existing_profile is not None and existing_profile != desired_profile and old_lock is None:
+    if (
+        mode != "reinstall"
+        and existing_profile is not None
+        and existing_profile != desired_profile
+        and old_lock is None
+    ):
         conflicts.append(
             f"{PROFILE_PATH}: 已经存在且不同于本次装配配置"
         )
@@ -879,19 +988,20 @@ def assemble_project(
         diffs=diffs,
         seeded_diffs=seeded_diffs,
         git_track_workflow=git_track_workflow,
+        git_lfs=git_lfs,
         dry_run=dry_run,
     )
     if result.status == "blocked" or dry_run:
         return result
 
     project_root.mkdir(parents=True, exist_ok=True)
-    _apply_changes(project_root, changes, deletions)
+    apply_changes(project_root, changes, deletions)
     return result
 
 
 def write_conflict_report(result: AssemblyResult) -> Path:
     result.project.mkdir(parents=True, exist_ok=True)
-    path = result.project / "AI_Context" / "WORKFLOW_CONFLICTS.md"
+    path = result.project / "AgentContext" / "WorkflowConflicts.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_conflict_report(result), encoding="utf-8")
     return path

@@ -149,6 +149,35 @@ def remove_managed_block(
     return f"{combined}\n" if combined else ""
 
 
+def strip_all_managed_blocks(
+    existing: str,
+    relative: str,
+) -> tuple[str, list[str]]:
+    """Remove every AGENT_WORKFLOW_KIT managed block from existing text."""
+    normalized = existing.replace("\r\n", "\n").replace("\r", "\n")
+    prefix, suffix = marker_prefix(relative)
+    pattern = (
+        re.compile(
+            rf"^{re.escape(prefix)}\s*BEGIN AGENT_WORKFLOW_KIT:([^\s>]+)\s*{re.escape(suffix)}$",
+            re.MULTILINE,
+        )
+        if suffix
+        else re.compile(
+            rf"^{re.escape(prefix)}\s*BEGIN AGENT_WORKFLOW_KIT:([^\s]+)\s*$",
+            re.MULTILINE,
+        )
+    )
+    markers: list[str] = []
+    for match in pattern.finditer(normalized):
+        marker = match.group(1)
+        if marker not in markers:
+            markers.append(marker)
+    updated = normalized
+    for marker in markers:
+        updated = remove_managed_block(updated, relative, marker)
+    return updated, markers
+
+
 def render_placeholders(text: str, variables: dict[str, str]) -> str:
     pattern = re.compile(r"\{\{([a-z][a-z0-9_]*)\}\}")
     missing: set[str] = set()
@@ -224,3 +253,20 @@ def git_worktree_dirty(root: Path) -> bool:
         check=False,
     )
     return result.returncode != 0 or bool(result.stdout.strip())
+
+
+def has_git_lfs() -> bool:
+    """Return True when git-lfs is usable via `git lfs version`."""
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        return False
+    result = subprocess.run(
+        ["git", "lfs", "version"],
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
