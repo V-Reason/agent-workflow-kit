@@ -10,7 +10,7 @@ v4.0 的主变化是：项目创建、装配、上下文打包与交接门禁全
 python scripts/workflow-cli.py
 ```
 
-无参数进入极简交互 REPL（支持 `/help` 分组帮助、`/project` 绑定目标目录、`Tab` 补全提示以及 `/wizard` 或无参 `/create` / `/attach` 极简问答），也可直接调用子命令。`Ctrl+C` 取消当前行，`/quit` 退出。
+无参数进入极简交互 REPL（支持 `/help` 分组帮助、`/project` 绑定目标目录、`Tab` 补全提示以及 `/wizard` 或无参 `/create` / `/attach` / `/sync` / `/reinstall` / `/backup` / `/remove` 极简问答），也可直接调用子命令。`Ctrl+C` 取消当前行，`/quit` 退出。
 
 ## 2. 装配模式与 Layer
 
@@ -94,6 +94,15 @@ Packages/manifest.json
 
 `unity2d` 会安装 `Assets/AgentWorkflow/Editor/` 下的独立静态审计工具，菜单入口为 `Tools > Agent Workflow > Workflow Audit`。
 
+如希望为 Unity 二进制资产（纹理、音视频、字体、模型、DLL 等）启用 Git LFS，可在 `create`、`attach` 或向导中启用 `--git-lfs`：
+
+```bash
+python scripts/workflow-cli.py attach <unity-project> \
+  --layers core,generic,unity2d --git-lfs --yes
+```
+
+启用后会在 `WorkflowProfile.toml` 记录 `git_lfs = true`、在 `.gitattributes` 维护托管块 `unity2d:git-lfs`，并在目标目录已存在 `.git` 且本机已安装 `git-lfs` 时自动执行 `git lfs install --local`；也可随时通过 `attach --no-git-lfs` 安全关闭并移除该托管块。
+
 ## 4. 装配现有项目
 
 ### 4.1 自动检测
@@ -111,7 +120,7 @@ python scripts/workflow-cli.py attach <project> \
   --layers core,generic,python --name "Existing Project" --yes
 ```
 
-项目名默认使用目录名。已经装配的 v4.0 项目可以重复 `attach` 相同 layers/name 作为幂等检查（自动继承既有 `WORKFLOW_PROFILE.toml` 中的参数）；如需为已装配项目追加非 starter layer（例如从 `core,generic` 补装 `python`），可使用 `--add-layers`：
+项目名默认使用目录名。已经装配的 v4.0 项目可以重复 `attach` 相同 layers/name 作为幂等检查（自动继承既有 `WorkflowProfile.toml` 中的参数）；如需为已装配项目追加非 starter layer（例如从 `core,generic` 补装 `python`），可使用 `--add-layers`：
 
 ```bash
 python scripts/workflow-cli.py attach <project> --add-layers python --yes
@@ -126,9 +135,9 @@ python scripts/workflow-cli.py attach <project> --add-layers python --yes
 | `SEEDED` | 只补缺失文件并记录初始哈希 | 默认永不覆盖；仅提示差异，或显式 `--update-seeded` 更新未修改文件 |
 | `MERGED_CONFIG` | JSON 只补缺失键 | 再次检查缺失键 |
 
-现有 `AGENTS.md`、`README.md`、`.gitignore`、`.gitattributes` 可保留用户内容并追加托管块。已有 `AI_Context/*.md` 会作为用户文档保留，不用 seed 覆盖。
+现有 `AGENTS.md`、`README.md`、`.gitignore`、`.gitattributes` 可保留用户内容并追加托管块。已有 `AgentContext/*.md` 会作为用户文档保留，不用 seed 覆盖。
 
-Unity `Packages/manifest.json`、依赖、配置、公共接口等属于 Protected Changes。发现缺失包时默认阻断并写 `AI_Context/WORKFLOW_CONFLICTS.md`；CEO 审阅后可显式追加：
+Unity `Packages/manifest.json`、依赖、配置、公共接口等属于 Protected Changes。发现缺失包时默认阻断并写 `AgentContext/WorkflowConflicts.md`；CEO 审阅后可显式追加：
 
 ```text
 --accept-protected
@@ -147,14 +156,14 @@ python scripts/workflow-cli.py attach <project> \
 
 `--allow-dirty` 不降低写入安全规则；它只允许流程继续检查。目标文件仍受 ownership 和冲突规则保护。
 
-默认情况下，AI 工作流相关文件（`AGENTS.md`、`AI_Context/`、`.agents/skills/`、`scripts/workflow-cli.py`、`scripts/workflow_kit/` 及 Unity 的 `Assets/AgentWorkflow/`）会被 Git 追踪；仅 `FEED_DROP/`、`NEED_FILES/` 等本地投喂副本会被 `.gitignore` 忽略。如需让 AI 工作流相关文件**不被 Git 追踪**（例如团队仓库暂不入库工作流底座），可在 `create` 或 `attach` 时传入 `--no-git-track-workflow`：
+默认情况下，AI 工作流相关文件（`AGENTS.md`、`AgentContext/`、`.agents/skills/`、`scripts/workflow-cli.py`、`scripts/workflow_kit/` 及 Unity 的 `Assets/AgentWorkflow/`）会被 Git 追踪；仅 `FeedDrop/`、`NeedFiles/` 等本地投喂副本会被 `.gitignore` 忽略。如需让 AI 工作流相关文件**不被 Git 追踪**（例如团队仓库暂不入库工作流底座），可在 `create` 或 `attach` 时传入 `--no-git-track-workflow`：
 
 ```bash
 python scripts/workflow-cli.py attach <project> \
   --no-git-track-workflow --yes
 ```
 
-该选择会写入 `AI_Context/WORKFLOW_PROFILE.toml`（`git_track_workflow = false`），并在 `.gitignore` 中维护独立托管块 `core:git-ignore-workflow`；后续 `sync` 会自动保持该忽略规则，也可随时通过 `attach --git-track-workflow` 恢复追踪并安全移除对应托管块。
+该选择会写入 `AgentContext/WorkflowProfile.toml`（`git_track_workflow = false`），并在 `.gitignore` 中维护独立托管块 `core:git-ignore-workflow`；后续 `sync` 会自动保持该忽略规则，也可随时通过 `attach --git-track-workflow` 恢复追踪并安全移除对应托管块。
 
 默认不执行：
 
@@ -168,11 +177,11 @@ python scripts/workflow-cli.py attach <project> \
 装配后检查：
 
 ```bash
-python -c "from pathlib import Path; print(Path('AI_Context/WORKFLOW_PROFILE.toml').read_text(encoding='utf-8'))"
-python -c "from pathlib import Path; print(Path('AI_Context/WORKFLOW_LOCK.toml').read_text(encoding='utf-8'))"
+python -c "from pathlib import Path; print(Path('AgentContext/WorkflowProfile.toml').read_text(encoding='utf-8'))"
+python -c "from pathlib import Path; print(Path('AgentContext/WorkflowLock.toml').read_text(encoding='utf-8'))"
 ```
 
-`WORKFLOW_PROFILE.toml`：
+`WorkflowProfile.toml`：
 
 ```toml
 schema_version = 1
@@ -184,7 +193,7 @@ layers = ["core", "generic", "python"]
 project_slug = "my-project"
 ```
 
-`WORKFLOW_LOCK.toml` 由工具维护，包含：
+`WorkflowLock.toml` 由工具维护，包含：
 
 - kit 与 workflow 版本。
 - ordered layer 和 `layer_versions`。
@@ -211,7 +220,7 @@ python scripts/workflow-cli.py doctor .
 python scripts/workflow-cli.py doctor . --json
 ```
 
-检查 profile/lock 一致性、托管文件哈希、必需上下文、task templates、`.agents/skills/` 数量和 Unity 标记。Python 项目未在工具配置中排除 `AI_Context/` 时给 WARN。
+检查 profile/lock 一致性、托管文件哈希、必需上下文、task templates、`.agents/skills/` 数量和 Unity 标记。Python 项目未在工具配置中排除 `AgentContext/` 时给 WARN。
 
 退出码：
 
@@ -254,8 +263,46 @@ python scripts/workflow-cli.py sync <project> \
 - `--check` 零写入。
 - `KIT_OWNED` 当前 hash 与 lock 不一致时不覆盖；新 profile 移除且本地未改的 `KIT_OWNED` 文件安全清理。
 - `MANAGED_BLOCK` 块内未变时可以更新，保留块外用户内容。
-- 任一不可安全合并项会阻断整个 apply，并生成 `AI_Context/WORKFLOW_CONFLICTS.md`。
+- 任一不可安全合并项会阻断整个 apply，并生成 `AgentContext/WorkflowConflicts.md`。
 - `SEEDED` 默认不覆盖：本地未修改但上游有更新时仅提示可用 `--update-seeded`；本地已修改时永远跳过。
+
+### 7.4 reinstall（清理重装 / 覆盖修复）
+
+当项目托管文件存在本地改动冲突、损坏托管块，或需将早期 `AI_Context/` 布局清理重装为当前版工作流时：
+
+```bash
+python scripts/workflow-cli.py reinstall <project> --from <agent-workflow-kit-root> --dry-run
+python scripts/workflow-cli.py reinstall <project> --from <agent-workflow-kit-root> --backup
+```
+
+- 默认保留已有 `WorkflowProfile.toml` / `WORKFLOW_PROFILE.toml` 中的 `name`、`layers`、变量及 Git 选项（也可显式传 `--layers` 覆盖）。
+- 强制重写所有 `KIT_OWNED` 文件与 `MANAGED_BLOCK` 托管块（保留块外用户内容），并清除 `WorkflowConflicts.md` 及旧版 `AI_Context/` 锁定文件与旧脚本。
+- 默认保留 `SEEDED` 上下文模板；即使显式加 `--with-seeded`，也仅重置核心 `SEEDED` 工作流文档，**绝不覆盖** `src/`、`tests/`、`Assets/Scripts/` 等 starter 业务源码。
+- 交互确认前默认先输出预览；自动化调用可传 `--yes`，建议配合 `--backup` 先备份。
+
+### 7.5 backup（备份工作流文件）
+
+将当前项目中的 `AgentContext/`（及旧版 `AI_Context/`）、`AGENTS.md`、`.agents/skills/`、`scripts/workflow*`、`Assets/AgentWorkflow/` 与含 `AGENT_WORKFLOW_KIT:*` 托管块的宿主文件打包为 `.zip`（默认存放在项目上级目录，避免放进 `AgentContext/` 内）：
+
+```bash
+python scripts/workflow-cli.py backup <project> --dry-run
+python scripts/workflow-cli.py backup <project>
+python scripts/workflow-cli.py backup <project> --to ../backups/my-workflow.zip
+```
+
+### 7.6 remove（卸载工作流文件）
+
+安全移除套件安装的 `KIT_OWNED` 文件，并剥离宿主文件（如 `README.md`、`.gitignore`、`.gitattributes`）中的 `AGENT_WORKFLOW_KIT:*` 托管块（保留用户自己的其余内容）：
+
+```bash
+python scripts/workflow-cli.py remove <project> --dry-run
+python scripts/workflow-cli.py remove <project> --backup --keep-context
+python scripts/workflow-cli.py remove <project> --backup --yes
+```
+
+- `--keep-context` 仅移除 `WorkflowProfile.toml` / `WorkflowLock.toml` 与工具链脚本/技能/编辑扩展，保留 `ProjectBoard.md`、`Tasks/` 及手写上下文文档。
+- 绝不删除用户业务源码（`src/`、`tests/`、`Assets/Scripts/`、`Packages/manifest.json` 等）。
+- 默认执行 Git 脏工作区检查并先展示删除清单等待确认（自动化可加 `--yes` 或 `--allow-dirty`）。
 
 ## 8. 自定义 Profile
 
@@ -274,44 +321,44 @@ python scripts/workflow-cli.py create <project> \
   --dry-run
 ```
 
-Profile 是纯声明式 TOML，不支持任意 hook。schema、action 类型、ownership 和合并示例见 [PROJECT_PROFILES.md](PROJECT_PROFILES.md)。
+Profile 是纯声明式 TOML，不支持任意 hook。schema、action 类型、ownership 和合并示例见 [ProjectProfiles.md](ProjectProfiles.md)。
 
 ## 9. 创建任务
 
-从装配项目的 `AI_Context/TASKS/_templates/` 复制所需凭证到：
+从装配项目的 `AgentContext/Tasks/Templates/` 复制所需凭证到：
 
 ```text
-AI_Context/TASKS/GD-YYYY-NNNN/
+AgentContext/Tasks/GD-YYYY-NNNN/
 ```
 
-填写 `TASK_BRIEF.md` 时，从 lock 复制：
+填写 `TaskBrief.md` 时，从 lock 复制：
 
 ```text
 Project Profile: core@4.0.0 + generic@4.0.0 + python@4.0.0
 Profile Hash: sha256:...
 ```
 
-Planner 的 `PLAN_vNN.md` 必须记录相同值。Secretary 更新 `AI_Context/PROJECT_BOARD.md`。
+Planner 的 `Plan-vNN.md` 必须记录相同值。Secretary 更新 `AgentContext/ProjectBoard.md`。
 
 ## 10. 生成上下文
 
 Agent Planner 默认直接只读仓库，Secretary 可生成固定基线：
 
 ```bash
-python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001
+python scripts/workflow-cli.py stage AgentContext/Tasks/GD-2026-0001
 ```
 
 Chat Planner 需要具体源文件时：
 
 ```bash
-python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 \
+python scripts/workflow-cli.py stage AgentContext/Tasks/GD-2026-0001 \
   --files src/app/domain/models.py
 ```
 
 分轮补料：
 
 ```bash
-python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 \
+python scripts/workflow-cli.py stage AgentContext/Tasks/GD-2026-0001 \
   --append --reason "确认调用契约" \
   --files src/app/interfaces/cli.py
 ```
@@ -322,17 +369,17 @@ python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 \
 - Project Profile
 - Profile Hash
 - Base Commit / 非 Git 恢复时间
-- Token、映射、SHA-256、排除项和 NEED_FILES 轮次索引
+- Token、映射、SHA-256、排除项和 NeedFiles 轮次索引
 
-`FEED_DROP/` 与 `NEED_FILES/` 被 Git 忽略，不应提交。
+`FeedDrop/` 与 `NeedFiles/` 被 Git 忽略，不应提交。
 
 ## 11. 交接门禁
 
 ```bash
-python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for planner
-python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for worker
-python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for watchdog
-python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for archive
+python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for planner
+python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for worker
+python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for watchdog
+python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for archive
 ```
 
 校验器会检查 Task Brief、Manifest、Plan 中的 Profile 身份与当前项目 lock 完全一致。v3.1 任务作为历史保留，但不能作为 v4.0 活跃交接通过。
@@ -354,13 +401,13 @@ Profile Hash: sha256:...
 归档：
 
 ```bash
-python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0099 --l0 --for archive
+python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0099 --l0 --for archive
 ```
 
 ## 13. Unity 与 Computer-Use
 
 - `UNITY_GUI_REQUIRED` 默认由 CEO 执行。
-- Worker 只有 PLAN 和 APPROVAL_RECORD 同时写明以下三段式授权时才可操作原生 UI：
+- Worker 只有 Plan 和 ApprovalRecord 同时写明以下三段式授权时才可操作原生 UI：
 
 ```text
 AUTHORIZED: TARGET=<窗口/应用>; ACTIONS=<动作白名单>; SCOPE=<目录/场景范围>
@@ -378,11 +425,11 @@ AUTHORIZED: TARGET=<窗口/应用>; ACTIONS=<动作白名单>; SCOPE=<目录/场
 
 **为什么项目已经装配后 `attach --layers` 不换 layer？**
 
-切换或移除技术栈会改变 Profile Hash 与任务契约。如需安全追加非 starter layer，请使用 `attach --add-layers`；若需替换或移除 layer，应手工调整 `WORKFLOW_PROFILE.toml` 后在受控任务中执行 `sync`。
+切换或移除技术栈会改变 Profile Hash 与任务契约。如需安全追加非 starter layer，请使用 `attach --add-layers`；若需替换或移除 layer，应手工调整 `WorkflowProfile.toml` 后在受控任务中执行 `sync`。
 
 **sync 能更新我改过的 AGENTS.md 吗？**
 
-只改标记外内容时可以更新托管块；块内被修改会阻断。先审阅 `WORKFLOW_CONFLICTS.md`，解决后再 apply。
+只改标记外内容时可以更新托管块；块内被修改会阻断。先审阅 `WorkflowConflicts.md`，解决后再 apply。
 
 **为什么 Unity manifest 会阻断？**
 
@@ -390,7 +437,7 @@ AUTHORIZED: TARGET=<窗口/应用>; ACTIONS=<动作白名单>; SCOPE=<目录/场
 
 **v3.1 任务还能归档吗？**
 
-历史目录可保留。若继续执行，请使用 v4.0 新任务包；迁移见 [MIGRATION_v3.1_to_v4.0.md](MIGRATION_v3.1_to_v4.0.md)。
+历史目录可保留。若继续执行，请使用 v4.0 新任务包；迁移见 [MigrationV3.1ToV4.0.md](MigrationV3.1ToV4.0.md)。
 
 **装配器会 commit 吗？**
 

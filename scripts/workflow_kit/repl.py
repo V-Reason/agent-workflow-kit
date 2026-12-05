@@ -23,6 +23,8 @@ _COMMAND_FLAGS: dict[str, tuple[tuple[str, str], ...]] = {
         ("--install-python-deps", "运行 uv sync"),
         ("--no-git-track-workflow", "Git 忽略工作流文件"),
         ("--git-track-workflow", "Git 追踪工作流文件"),
+        ("--git-lfs", "为 Unity 资产启用 Git LFS"),
+        ("--no-git-lfs", "关闭 Unity Git LFS"),
         ("--accept-protected", "允许受保护配置合并"),
         ("--json", "输出 JSON"),
     ),
@@ -37,6 +39,8 @@ _COMMAND_FLAGS: dict[str, tuple[tuple[str, str], ...]] = {
         ("--accept-protected", "允许受保护配置合并"),
         ("--no-git-track-workflow", "Git 忽略工作流文件"),
         ("--git-track-workflow", "Git 追踪工作流文件"),
+        ("--git-lfs", "为 Unity 资产启用 Git LFS"),
+        ("--no-git-lfs", "关闭 Unity Git LFS"),
         ("--json", "输出 JSON"),
     ),
     "sync": (
@@ -49,6 +53,36 @@ _COMMAND_FLAGS: dict[str, tuple[tuple[str, str], ...]] = {
         ("--accept-protected", "允许受保护配置合并"),
         ("--json", "输出 JSON"),
     ),
+    "reinstall": (
+        ("--layers", "覆盖层组合"),
+        ("--name", "项目名"),
+        ("--with-seeded", "覆盖核心 SEEDED 模板"),
+        ("--backup", "重装前先备份"),
+        ("--backup-to", "备份输出路径"),
+        ("--from", "指定 kit 根目录"),
+        ("--git-track", "让 Git 追踪工作流文件"),
+        ("--no-git-track", "不让 Git 追踪工作流文件"),
+        ("--git-lfs", "启用 Unity Git LFS"),
+        ("--no-git-lfs", "不启用 Unity Git LFS"),
+        ("--dry-run", "只预演不写入"),
+        ("--allow-dirty", "允许脏工作区"),
+        ("--yes", "跳过确认直接执行"),
+        ("--json", "输出 JSON"),
+    ),
+    "backup": (
+        ("--to", "备份输出 zip 或目录"),
+        ("--dry-run", "只预览不写入"),
+        ("--json", "输出 JSON"),
+    ),
+    "remove": (
+        ("--keep-context", "保留任务台账与上下文文档"),
+        ("--backup", "删除前先备份"),
+        ("--backup-to", "备份输出路径"),
+        ("--dry-run", "只预览不删除"),
+        ("--allow-dirty", "允许脏工作区"),
+        ("--yes", "跳过确认直接执行"),
+        ("--json", "输出 JSON"),
+    ),
     "status": (("--json", "输出 JSON"),),
     "doctor": (("--json", "输出 JSON"),),
     "profile": (
@@ -59,7 +93,7 @@ _COMMAND_FLAGS: dict[str, tuple[tuple[str, str], ...]] = {
     "stage": (
         ("--files", "加入 L3 源文件"),
         ("--from-list", "从文件清单读取路径"),
-        ("--append", "追加 NEED_FILES 补料轮"),
+        ("--append", "追加 NeedFiles 补料轮"),
         ("--reason", "记录本轮未知项"),
         ("--no-chat-safe", "保留冷门后缀"),
         ("--git-diff", "近期 Git log 条数"),
@@ -207,7 +241,7 @@ def completion_candidates(
             if mode.startswith(current.lower())
         ]
 
-    if prev in {"--layers", "--add-layers"} and cmd_name in {"create", "attach"}:
+    if prev in {"--layers", "--add-layers"} and cmd_name in {"create", "attach", "reinstall"}:
         if "," in current:
             head, tail = current.rsplit(",", 1)
             used = set(head.split(","))
@@ -240,14 +274,27 @@ def completion_candidates(
         ]
 
     if cmd_name in {"stage", "validate"}:
-        tasks_dir = working_dir / "AI_Context" / "TASKS"
+        tasks_dir = working_dir / "AgentContext" / "Tasks"
         if not current and tasks_dir.is_dir():
-            task_matches = _path_candidates("AI_Context/TASKS/", working_dir, dirs_only=True)
+            task_matches = _path_candidates("AgentContext/Tasks/", working_dir, dirs_only=True)
             if task_matches:
                 return task_matches
         return _path_candidates(current, working_dir, dirs_only=(prev not in {"--files", "--from-list"}))
 
-    if cmd_name in {"project", "create", "attach", "sync", "status", "doctor"}:
+    if prev in {"--from", "--to", "--backup-to"}:
+        return _path_candidates(current, working_dir, dirs_only=(prev == "--from"))
+
+    if cmd_name in {
+        "project",
+        "create",
+        "attach",
+        "sync",
+        "reinstall",
+        "backup",
+        "remove",
+        "status",
+        "doctor",
+    }:
         return _path_candidates(current, working_dir, dirs_only=True)
 
     return []
@@ -365,7 +412,7 @@ class WorkflowRepl:
         return 0
 
     def _resolve_task_or_project_args(self, cmd_name: str, args: list[str]) -> list[str]:
-        if cmd_name in {"status", "doctor", "sync", "attach"}:
+        if cmd_name in {"status", "doctor", "sync", "attach", "reinstall", "backup", "remove"}:
             has_positional = any(not token.startswith("-") for token in args)
             if not has_positional and self.project is not None:
                 return [str(self.project), *args]
@@ -446,7 +493,7 @@ class WorkflowRepl:
         if name == "wizard":
             self._wizard(self.project, None)
             return True
-        if name in {"create", "attach"} and not rest:
+        if name in {"create", "attach", "sync", "reinstall", "backup", "remove"} and not rest:
             self._wizard(self.project, name)
             return True
 

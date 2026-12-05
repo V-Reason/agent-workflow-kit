@@ -15,7 +15,9 @@ from typing import Any
 from . import KIT_VERSION, PROFILE_SCHEMA_VERSION, WORKFLOW_VERSION
 from .assembly import assemble_project, write_conflict_report
 from .errors import DoctorError, UsageError, WorkflowError
-from .lockfile import PROFILE_PATH, read_lock, read_profile
+from .lifecycle import backup_workflow, read_reinstall_seed, reinstall_workflow, remove_workflow
+from .lockfile import PROFILE_PATH, legacy_context_error, read_lock, read_profile
+from .merge import has_git_lfs
 from .profile import discover_profiles, expand_layers, load_profile
 from .repl import BUILTIN_LAYERS, WorkflowRepl
 from .stage_context import add_stage_arguments, run_stage_args
@@ -108,13 +110,27 @@ def _emit(payload: dict[str, Any], as_json: bool, palette: Palette | None = None
         layers_str = ", ".join(
             item.get("label", item.get("id", "")) for item in payload.get("layers", [])
         )
-        title = f"{payload.get('project_name') or payload.get('project')} · {status}"
+        project_label = (
+            payload.get("project_name")
+            or payload.get("project")
+            or (Path(payload["project_root"]).name if payload.get("project_root") else "workflow")
+        )
+        title = f"{project_label} · {status}"
         if layers_str:
             title += f" · {layers_str}"
         printer = pal.ok if status in {"ok", "dry-run"} else pal.err
         print(printer(title))
         if payload.get("git_track_workflow") is False:
             print(pal.meta("Git 忽略工作流文件（.gitignore）"))
+        if payload.get("git_lfs") is True:
+            print(pal.meta("Git LFS：已启用（.gitattributes）"))
+        if "file_count" in payload and payload.get("backup_path"):
+            print(pal.meta(f"备份路径：{payload['backup_path']}（{payload['file_count']} 个文件）"))
+            if payload.get("dry_run"):
+                for path in payload.get("files") or []:
+                    print(f"  + {path}")
+        elif payload.get("backup_path"):
+            print(pal.meta(f"已备份至：{payload['backup_path']}"))
         additions = payload.get("additions") or []
         updates = payload.get("updates") or []
         removals = payload.get("removals") or []
@@ -128,8 +144,15 @@ def _emit(payload: dict[str, Any], as_json: bool, palette: Palette | None = None
         elif payload.get("changes"):
             for path in payload["changes"]:
                 print(f"  ~ {path}")
-        elif status in {"ok", "dry-run"} and not payload.get("seeded_updates"):
+        elif (
+            status in {"ok", "dry-run"}
+            and not payload.get("seeded_updates")
+            and "file_count" not in payload
+            and not payload.get("preserved")
+        ):
             print(pal.meta("已是最新"))
+        if payload.get("preserved"):
+            print(pal.meta(f"保留 {len(payload['preserved'])} 个上下文文件"))
         if payload.get("skipped"):
             print(pal.meta(f"保留 {len(payload['skipped'])} 个已有文件"))
         if payload.get("seeded_updates"):
@@ -198,6 +221,9 @@ def _assemble_command(
     extra_roots = tuple(Path(path).expanduser().resolve() for path in args.profile_root)
     old_lock = None
     old_profile = None
+    if mode == "attach":
+        if (legacy_msg := legacy_context_error(project)) is not None:
+            raise UsageError(legacy_msg)
     if mode == "attach" and (project / PROFILE_PATH).is_file():
         old_profile = read_profile(project)
         old_lock = read_lock(project)
@@ -254,6 +280,11 @@ def _assemble_command(
         if args.git_track_workflow is not None
         else (old_profile.git_track_workflow if old_profile is not None else True)
     )
+    git_lfs = (
+        args.git_lfs
+        if args.git_lfs is not None
+        else (old_profile.git_lfs if old_profile is not None else False)
+    )
 
     result = assemble_project(
         kit_root=_kit_root(),
@@ -267,6 +298,7 @@ def _assemble_command(
         accept_protected=args.accept_protected,
         allow_dirty=args.allow_dirty,
         git_track_workflow=git_track_workflow,
+        git_lfs=git_lfs,
         old_lock=old_lock,
     )
     if result.status == "blocked":
@@ -296,6 +328,7 @@ def _assemble_command(
             accept_protected=args.accept_protected,
             allow_dirty=args.allow_dirty,
             git_track_workflow=git_track_workflow,
+            git_lfs=git_lfs,
             old_lock=old_lock,
         )
 
@@ -313,8 +346,32 @@ def _assemble_command(
         uv = shutil.which("uv")
         assert uv is not None
         _run_checked([uv, "sync"], project)
-    _emit(result.to_dict(), args.json, palette)
+    payload = result.to_dict()
+    if git_lfs:
+        payload["git_lfs_local_configured"] = _configure_git_lfs(
+            project, palette, as_json=args.json
+        )
+    _emit(payload, args.json, palette)
     return 0
+
+
+def _configure_git_lfs(project: Path, palette: Palette, *, as_json: bool) -> bool:
+    if not (project / ".git").exists():
+        print(
+            palette.warn("项目尚未初始化 .git；已写入 .gitattributes，初始化后请运行 git lfs install --local"),
+            file=sys.stderr,
+        )
+        return False
+    if not has_git_lfs():
+        print(
+            palette.warn("未检测到 git-lfs；已写入 .gitattributes，安装后请运行 git lfs install --local"),
+            file=sys.stderr,
+        )
+        return False
+    _run_checked(["git", "lfs", "install", "--local"], project)
+    if not as_json:
+        print(palette.ok("已启用本地 Git LFS 过滤器（git lfs install --local）"))
+    return True
 
 
 def _run_checked(command: list[str], cwd: Path) -> None:
@@ -356,13 +413,30 @@ def _resolve_kit_root(from_kit: str | None) -> Path:
     raise UsageError("当前脚本不在 kit 根内，请传入 --from <kit-root>")
 
 
-def _delegate_sync_to_kit(kit_root: Path, project: Path, args: argparse.Namespace) -> int:
+def _delegate_to_kit(kit_root: Path, command_args: list[str]) -> int:
     target_script = (kit_root / "scripts" / "workflow-cli.py").resolve()
     if not target_script.is_file():
         target_script = (kit_root / "scripts" / "workflow.py").resolve()
+    env = os.environ.copy()
+    env["AWK_SYNC_DELEGATED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    completed = subprocess.run(
+        [sys.executable, str(target_script), *command_args],
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    if completed.stdout:
+        print(completed.stdout, end="")
+    if completed.stderr:
+        print(completed.stderr, file=sys.stderr, end="")
+    return completed.returncode
+
+
+def _delegate_sync_to_kit(kit_root: Path, project: Path, args: argparse.Namespace) -> int:
     command = [
-        sys.executable,
-        str(target_script),
         "sync",
         str(project),
         "--from",
@@ -381,22 +455,221 @@ def _delegate_sync_to_kit(kit_root: Path, project: Path, args: argparse.Namespac
         command.append("--diff")
     if args.json:
         command.append("--json")
-    env = os.environ.copy()
-    env["AWK_SYNC_DELEGATED"] = "1"
-    env["PYTHONIOENCODING"] = "utf-8"
-    completed = subprocess.run(
-        command,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        env=env,
-        check=False,
+    return _delegate_to_kit(kit_root, command)
+
+
+def _backup_command(args: argparse.Namespace, palette: Palette) -> int:
+    project = Path(args.path).expanduser().resolve()
+    destination = Path(args.to_path).expanduser() if args.to_path else None
+    result = backup_workflow(project, destination=destination, dry_run=args.dry_run)
+    _emit(result.to_dict(), args.json, palette)
+    return 0
+
+
+def _confirm_changes(
+    palette: Palette,
+    *,
+    additions: tuple[str, ...] = (),
+    updates: tuple[str, ...] = (),
+    removals: tuple[str, ...] = (),
+    backup_path: Path | None = None,
+) -> bool:
+    if backup_path is not None:
+        print(palette.meta(f"将先备份至：{backup_path}"))
+    if additions or updates or removals:
+        print(palette.meta("待变更："))
+        for path in additions:
+            print(f"  + {path}")
+        for path in updates:
+            print(f"  ~ {path}")
+        for path in removals:
+            print(f"  - {path}")
+    return input("确认？[y/N] ").strip().lower() in {"y", "yes"}
+
+
+def _remove_command(args: argparse.Namespace, palette: Palette) -> int:
+    if args.json and not args.yes and not args.dry_run:
+        raise UsageError("非交互 --json 删除请同时传入 --yes 或 --dry-run")
+    project = Path(args.path).expanduser().resolve()
+    backup_to = Path(args.backup_to).expanduser() if args.backup_to else None
+
+    preview = remove_workflow(
+        project,
+        keep_context=args.keep_context,
+        backup=args.backup,
+        backup_to=backup_to,
+        dry_run=True,
+        allow_dirty=args.allow_dirty,
     )
-    if completed.stdout:
-        print(completed.stdout, end="")
-    if completed.stderr:
-        print(completed.stderr, file=sys.stderr, end="")
-    return completed.returncode
+    if args.dry_run:
+        _emit(preview.to_dict(), args.json, palette)
+        return 0
+    if not args.yes and not _confirm_changes(
+        palette,
+        updates=preview.updates,
+        removals=preview.removals,
+        backup_path=preview.backup_path,
+    ):
+        print(palette.meta("已取消"))
+        return 1
+
+    result = remove_workflow(
+        project,
+        keep_context=args.keep_context,
+        backup=args.backup,
+        backup_to=backup_to,
+        dry_run=False,
+        allow_dirty=args.allow_dirty,
+    )
+    _emit(result.to_dict(), args.json, palette)
+    return 0
+
+
+def _reinstall_command_args(
+    kit_root: Path,
+    project: Path,
+    args: argparse.Namespace,
+    *,
+    yes: bool,
+    dry_run: bool,
+) -> list[str]:
+    command = ["reinstall", str(project), "--from", str(kit_root)]
+    for item in args.layers:
+        command.extend(["--layers", item])
+    if args.name:
+        command.extend(["--name", args.name])
+    for item in args.variable:
+        command.extend(["--variable", item])
+    for root in args.profile_root:
+        command.extend(["--profile-root", str(root)])
+    if args.git_track_workflow is True:
+        command.append("--git-track-workflow")
+    elif args.git_track_workflow is False:
+        command.append("--no-git-track-workflow")
+    if args.git_lfs is True:
+        command.append("--git-lfs")
+    elif args.git_lfs is False:
+        command.append("--no-git-lfs")
+    if args.accept_protected:
+        command.append("--accept-protected")
+    if args.with_seeded:
+        command.append("--with-seeded")
+    if args.backup:
+        command.append("--backup")
+    if args.backup_to:
+        command.extend(["--backup-to", str(args.backup_to)])
+    if args.allow_dirty:
+        command.append("--allow-dirty")
+    if dry_run:
+        command.append("--dry-run")
+    if yes:
+        command.append("--yes")
+    if args.json:
+        command.append("--json")
+    return command
+
+
+def _reinstall_command(args: argparse.Namespace, palette: Palette) -> int:
+    if args.json and not args.yes and not args.dry_run:
+        raise UsageError("非交互 --json 重装请同时传入 --yes 或 --dry-run")
+    project = Path(args.path).expanduser().resolve()
+    kit_root = _resolve_kit_root(args.from_kit)
+    delegated_target = kit_root / "scripts" / "workflow-cli.py"
+    if (
+        kit_root != _kit_root().resolve()
+        and delegated_target.is_file()
+        and os.environ.get("AWK_SYNC_DELEGATED") != "1"
+    ):
+        if args.yes or args.dry_run:
+            return _delegate_to_kit(
+                kit_root,
+                _reinstall_command_args(kit_root, project, args, yes=args.yes, dry_run=args.dry_run),
+            )
+        check_code = _delegate_to_kit(
+            kit_root,
+            _reinstall_command_args(kit_root, project, args, yes=False, dry_run=True),
+        )
+        if check_code != 0:
+            return check_code
+        if input("确认？[y/N] ").strip().lower() not in {"y", "yes"}:
+            print(palette.meta("已取消"))
+            return 1
+        return _delegate_to_kit(
+            kit_root,
+            _reinstall_command_args(kit_root, project, args, yes=True, dry_run=False),
+        )
+
+    layers = _split_layers(args.layers)
+    variables = _parse_variables(args.variable)
+    extra_roots = tuple(Path(path).expanduser().resolve() for path in args.profile_root)
+    backup_to = Path(args.backup_to).expanduser() if args.backup_to else None
+
+    preview, preview_backup = reinstall_workflow(
+        kit_root=kit_root,
+        target_root=project,
+        project_name=args.name,
+        layers=layers,
+        variables=variables,
+        extra_profile_roots=extra_roots,
+        git_track_workflow=args.git_track_workflow,
+        git_lfs=args.git_lfs,
+        accept_protected=args.accept_protected,
+        with_seeded=args.with_seeded,
+        backup=args.backup,
+        backup_to=backup_to,
+        dry_run=True,
+        allow_dirty=args.allow_dirty,
+    )
+    if args.dry_run:
+        payload = preview.to_dict()
+        if preview_backup is not None:
+            payload["backup_path"] = str(preview_backup)
+        _emit(payload, args.json, palette)
+        return 0
+    if preview.status == "blocked":
+        _emit(preview.to_dict(), args.json, palette)
+        return preview.exit_code
+    if not args.yes and not _confirm_changes(
+        palette,
+        additions=preview.additions,
+        updates=preview.updates,
+        removals=preview.removals,
+        backup_path=preview_backup,
+    ):
+        print(palette.meta("已取消"))
+        return 1
+
+    result, actual_backup = reinstall_workflow(
+        kit_root=kit_root,
+        target_root=project,
+        project_name=args.name,
+        layers=layers,
+        variables=variables,
+        extra_profile_roots=extra_roots,
+        git_track_workflow=args.git_track_workflow,
+        git_lfs=args.git_lfs,
+        accept_protected=args.accept_protected,
+        with_seeded=args.with_seeded,
+        backup=args.backup,
+        backup_to=backup_to,
+        dry_run=False,
+        allow_dirty=args.allow_dirty,
+    )
+    if result.status == "blocked":
+        report = write_conflict_report(result)
+        result.conflicts.append(f"冲突报告：{report}")
+        _emit(result.to_dict(), args.json, palette)
+        return result.exit_code
+
+    payload = result.to_dict()
+    if actual_backup is not None:
+        payload["backup_path"] = str(actual_backup)
+    if result.git_lfs:
+        payload["git_lfs_local_configured"] = _configure_git_lfs(
+            project, palette, as_json=args.json
+        )
+    _emit(payload, args.json, palette)
+    return 0
 
 
 def _sync_command(args: argparse.Namespace, palette: Palette) -> int:
@@ -429,6 +702,7 @@ def _sync_command(args: argparse.Namespace, palette: Palette) -> int:
         update_seeded=args.update_seeded,
         include_diff=args.diff,
         git_track_workflow=profile.git_track_workflow,
+        git_lfs=profile.git_lfs,
         old_lock=old_lock,
     )
     if result.status == "blocked":
@@ -527,12 +801,22 @@ def run_wizard(
     default_project: Path | None = None,
     preset_mode: str | None = None,
 ) -> int:
-    """Minimal interactive setup wizard used by /wizard and bare /create or /attach."""
+    """Minimal interactive setup wizard used by /wizard and bare lifecycle commands."""
     try:
-        if preset_mode in {"create", "attach"}:
-            action = "1" if preset_mode == "create" else "2"
+        preset_map = {
+            "create": "1",
+            "attach": "2",
+            "sync": "3",
+            "reinstall": "4",
+            "backup": "5",
+            "remove": "6",
+        }
+        if preset_mode in preset_map:
+            action = preset_map[preset_mode]
         else:
-            action = input("1. 新建  2. 装配现有 [1]：").strip() or "1"
+            action = input("1. 新建  2. 装配  3. 更新  4. 重装  5. 备份  6. 删除 [1]：").strip() or "1"
+        if action not in {"1", "2", "3", "4", "5", "6"}:
+            raise UsageError(f"未知操作选项：{action}")
 
         default_hint = f" [{default_project}]" if default_project is not None else ""
         path = input(f"路径{default_hint}：").strip()
@@ -542,21 +826,93 @@ def run_wizard(
             raise UsageError("路径不能为空")
         project_path = Path(path).expanduser().resolve()
 
+        if action == "3":
+            mode = input("模式 1.仅检查 2.应用更新 [2]：").strip() or "2"
+            if mode not in {"1", "2"}:
+                raise UsageError(f"未知更新模式：{mode}")
+            argv = ["sync", path, "--check" if mode == "1" else "--apply"]
+            if mode == "1":
+                argv.append("--diff")
+            else:
+                if input("更新未修改 SEEDED 模板 [y/N]：").strip().lower() in {"y", "yes"}:
+                    argv.append("--update-seeded")
+                if input("允许脏工作区 [y/N]：").strip().lower() in {"y", "yes"}:
+                    argv.append("--allow-dirty")
+                if input("允许受保护配置变更 [y/N]：").strip().lower() in {"y", "yes"}:
+                    argv.append("--accept-protected")
+            return dispatch_args(argv, in_repl=True, palette=palette)
+
+        if action == "4":
+            seed = read_reinstall_seed(project_path)
+            argv = ["reinstall", path]
+            if seed and seed.layers:
+                print(palette.meta(f"当前配置：{seed.name} · layers={','.join(seed.layers)}"))
+                chosen = input(f"重装层 [{','.join(seed.layers)}]：").strip()
+                if chosen:
+                    argv.extend(["--layers", chosen])
+            elif project_path.is_dir():
+                detected = _detect_default_attach_layers(project_path, ())
+                chosen = input(f"重装层 [{','.join(detected)}]：").strip()
+                argv.extend(["--layers", chosen or ",".join(detected)])
+            backup_ans = input("重装前先备份 [Y/n]：").strip().lower()
+            if backup_ans not in {"n", "no"}:
+                argv.append("--backup")
+            if input("覆盖核心 SEEDED 模板（不改业务代码）[y/N]：").strip().lower() in {"y", "yes"}:
+                argv.append("--with-seeded")
+            if input("允许脏工作区 [y/N]：").strip().lower() in {"y", "yes"}:
+                argv.append("--allow-dirty")
+            return dispatch_args(argv, in_repl=True, palette=palette)
+
+        if action == "5":
+            argv = ["backup", path]
+            dest = input("备份路径（回车默认上级目录 zip）：").strip()
+            if dest:
+                argv.extend(["--to", dest])
+            if input("仅预览清单 [y/N]：").strip().lower() in {"y", "yes"}:
+                argv.append("--dry-run")
+            return dispatch_args(argv, in_repl=True, palette=palette)
+
+        if action == "6":
+            argv = ["remove", path]
+            if input("保留任务台账与上下文文档 [y/N]：").strip().lower() in {"y", "yes"}:
+                argv.append("--keep-context")
+            backup_ans = input("删除前先备份 [Y/n]：").strip().lower()
+            if backup_ans not in {"n", "no"}:
+                argv.append("--backup")
+            if input("允许脏工作区 [y/N]：").strip().lower() in {"y", "yes"}:
+                argv.append("--allow-dirty")
+            return dispatch_args(argv, in_repl=True, palette=palette)
+
         if action == "2":
+            if (legacy_msg := legacy_context_error(project_path)) is not None:
+                raise UsageError(legacy_msg)
             argv = ["attach", path]
             default_track = True
+            default_lfs = False
+            selected_layers: list[str] = []
             if (project_path / PROFILE_PATH).is_file():
                 existing_profile = read_profile(project_path)
                 default_track = existing_profile.git_track_workflow
+                default_lfs = existing_profile.git_lfs
+                selected_layers = list(existing_profile.layers)
                 print(palette.meta(f"已装层：{', '.join(existing_profile.layers)}"))
                 added = input("追加非 starter 层（逗号分隔，回车跳过）：").strip()
                 if added:
                     argv.extend(["--add-layers", added])
+                    selected_layers.extend(_split_layers([added]))
             elif project_path.is_dir():
                 detected = _detect_default_attach_layers(project_path, ())
                 chosen = input(f"装配层 [{','.join(detected)}]：").strip()
                 if chosen:
                     argv.extend(["--layers", chosen])
+                    selected_layers = _split_layers([chosen])
+                else:
+                    selected_layers = detected
+            if "unity2d" in selected_layers:
+                lfs_hint = "[Y/n]" if default_lfs else "[y/N]"
+                lfs_ans = input(f"启用 Git LFS（Unity 二进制资产）{lfs_hint}：").strip().lower()
+                lfs_enabled = default_lfs if not lfs_ans else lfs_ans in {"y", "yes"}
+                argv.append("--git-lfs" if lfs_enabled else "--no-git-lfs")
             track_hint = "[Y/n]" if default_track else "[y/N]"
             track_ans = input(f"Git 追踪工作流文件 {track_hint}：").strip().lower()
             track_enabled = default_track if not track_ans else track_ans in {"y", "yes"}
@@ -581,6 +937,13 @@ def run_wizard(
             argv.append("--git-init")
         if kind == "2" and input("uv sync 安装依赖 [y/N]：").strip().lower() in {"y", "yes"}:
             argv.append("--install-python-deps")
+        git_lfs = False
+        if kind == "3" and input("启用 Git LFS（Unity 二进制资产）[y/N]：").strip().lower() in {
+            "y",
+            "yes",
+        }:
+            git_lfs = True
+            argv.append("--git-lfs")
         track_ans = input("Git 追踪工作流文件 [Y/n]：").strip().lower()
         git_track = track_ans not in {"n", "no"}
         if not git_track:
@@ -596,6 +959,7 @@ def run_wizard(
                 dry_run=True,
                 accept_protected=False,
                 git_track_workflow=git_track,
+                git_lfs=git_lfs,
             )
             if preview.protected and not preview.conflicts:
                 for item in preview.protected:
@@ -628,6 +992,12 @@ def _add_assembly_options(parser: argparse.ArgumentParser, *, allow_add_layers: 
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Git 追踪工作流文件（默认开启；--no-git-track-workflow 忽略）",
+    )
+    parser.add_argument(
+        "--git-lfs",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="为 Unity 二进制资产启用 Git LFS（默认关闭）",
     )
 
 
@@ -666,6 +1036,70 @@ def _build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--diff", action="store_true", help="预览文本差异")
     sync.add_argument("--json", action="store_true", help="输出 JSON")
 
+    reinstall = subparsers.add_parser("reinstall", help="清理并重装工作流文件")
+    reinstall.add_argument("path")
+    reinstall.add_argument("--layers", action="append", default=[], help="覆盖层组合")
+    reinstall.add_argument("--name", help="项目名")
+    reinstall.add_argument("--variable", action="append", default=[], help="模板变量 key=value")
+    reinstall.add_argument("--profile-root", action="append", default=[], help="外部 profile 目录")
+    reinstall.add_argument("--from", dest="from_kit", required=False, help="kit 根目录")
+    reinstall_track = reinstall.add_mutually_exclusive_group()
+    reinstall_track.add_argument(
+        "--git-track-workflow",
+        "--git-track",
+        dest="git_track_workflow",
+        action="store_true",
+        default=None,
+        help="让 Git 追踪工作流文件",
+    )
+    reinstall_track.add_argument(
+        "--no-git-track-workflow",
+        "--no-git-track",
+        dest="git_track_workflow",
+        action="store_false",
+        default=None,
+        help="不让 Git 追踪工作流文件",
+    )
+    reinstall_lfs = reinstall.add_mutually_exclusive_group()
+    reinstall_lfs.add_argument(
+        "--git-lfs",
+        dest="git_lfs",
+        action="store_true",
+        default=None,
+        help="启用 Unity Git LFS",
+    )
+    reinstall_lfs.add_argument(
+        "--no-git-lfs",
+        dest="git_lfs",
+        action="store_false",
+        default=None,
+        help="不启用 Unity Git LFS",
+    )
+    reinstall.add_argument("--accept-protected", action="store_true", help="允许受保护变更")
+    reinstall.add_argument("--with-seeded", action="store_true", help="覆盖核心 SEEDED 模板")
+    reinstall.add_argument("--backup", action="store_true", help="重装前先备份")
+    reinstall.add_argument("--backup-to", help="备份输出路径")
+    reinstall.add_argument("--dry-run", action="store_true", help="仅预演")
+    reinstall.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
+    reinstall.add_argument("--yes", action="store_true", help="确认执行")
+    reinstall.add_argument("--json", action="store_true", help="输出 JSON")
+
+    backup = subparsers.add_parser("backup", help="备份工作流文件")
+    backup.add_argument("path")
+    backup.add_argument("--to", dest="to_path", help="输出 zip 文件或目录")
+    backup.add_argument("--dry-run", action="store_true", help="仅预览清单")
+    backup.add_argument("--json", action="store_true", help="输出 JSON")
+
+    remove = subparsers.add_parser("remove", help="移除工作流文件")
+    remove.add_argument("path")
+    remove.add_argument("--keep-context", action="store_true", help="保留任务台账与上下文文档")
+    remove.add_argument("--backup", action="store_true", help="删除前先备份")
+    remove.add_argument("--backup-to", help="备份输出路径")
+    remove.add_argument("--dry-run", action="store_true", help="仅预览将删除项")
+    remove.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
+    remove.add_argument("--yes", action="store_true", help="确认执行")
+    remove.add_argument("--json", action="store_true", help="输出 JSON")
+
     profile = subparsers.add_parser("profile", help="管理声明式 profile")
     profile_sub = profile.add_subparsers(dest="profile_action", required=True)
     profile_list = profile_sub.add_parser("list", help="列出可用 profile")
@@ -679,7 +1113,7 @@ def _build_parser() -> argparse.ArgumentParser:
     profile_init.add_argument("--id", required=True)
     profile_init.add_argument("--json", action="store_true")
 
-    stage_parser = subparsers.add_parser("stage", help="生成 FEED_DROP 与补料轮")
+    stage_parser = subparsers.add_parser("stage", help="生成 FeedDrop 与补料轮")
     add_stage_arguments(stage_parser)
 
     validate_parser = subparsers.add_parser("validate", help="校验交接包与 Diff 边界")
@@ -736,6 +1170,12 @@ def dispatch_args(
             if not args.apply and not args.check:
                 args.check = True
             return _sync_command(args, pal)
+        if args.command == "reinstall":
+            return _reinstall_command(args, pal)
+        if args.command == "backup":
+            return _backup_command(args, pal)
+        if args.command == "remove":
+            return _remove_command(args, pal)
         if args.command == "profile":
             return _profile_command(args, pal)
         if args.command == "stage":

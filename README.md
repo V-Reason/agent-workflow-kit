@@ -39,9 +39,9 @@ python scripts/workflow-cli.py attach ../my-game \
 目标项目会得到：
 
 - `AGENTS.md` 内可安全更新的 v4.0 托管规则块。
-- `AI_Context/WORKFLOW_PROFILE.toml`：项目名、ordered layers 和参数。
-- `AI_Context/WORKFLOW_LOCK.toml`：版本、Profile 哈希、文件所有权和 SHA-256。
-- `AI_Context/` 通用上下文、项目看板和 v4.0 任务凭证。
+- `AgentContext/WorkflowProfile.toml`：项目名、ordered layers 和参数。
+- `AgentContext/WorkflowLock.toml`：版本、Profile 哈希、文件所有权和 SHA-256。
+- `AgentContext/` 通用上下文、项目看板和 v4.0 任务凭证。
 - `scripts/workflow-cli.py`（含 `scripts/workflow_kit/` 内部模块）。
 - `.agents/skills/` 下的 8 个角色技能。
 
@@ -52,9 +52,12 @@ python scripts/workflow-cli.py status .
 python scripts/workflow-cli.py doctor .
 python scripts/workflow-cli.py sync . --from <agent-workflow-kit-root> --check
 python scripts/workflow-cli.py sync . --from <agent-workflow-kit-root> --apply
+python scripts/workflow-cli.py backup .
+python scripts/workflow-cli.py reinstall . --from <agent-workflow-kit-root> --backup
+python scripts/workflow-cli.py remove . --backup
 ```
 
-`status` 和 `doctor` 只读。`sync --check` 零写入；`sync --apply` 只更新未被用户改动的托管内容。用户已修改的托管文件会阻断同步并生成 `AI_Context/WORKFLOW_CONFLICTS.md`。
+`status` 和 `doctor` 只读。`sync --check` 零写入；`sync --apply` 只更新未被用户改动的托管内容。用户已修改的托管文件会阻断同步并生成 `AgentContext/WorkflowConflicts.md`；需要强制重建工具链或从旧版清理重装时可使用 `reinstall`（默认不覆盖业务代码，可用 `--backup` 先备份）；如需卸载可使用 `remove`（支持 `--keep-context` 保留台账与任务文档）。上述操作均可在无参数 REPL 中通过 `/wizard`、`/sync`、`/reinstall`、`/backup`、`/remove` 交互执行。
 
 ## 声明式 Profile
 
@@ -77,7 +80,7 @@ python scripts/workflow-cli.py profile init ./profiles/team-stack --id team-stac
 python scripts/workflow-cli.py profile validate ./profiles/team-stack
 ```
 
-详细 schema、合并策略和示例见 [docs/PROJECT_PROFILES.md](docs/PROJECT_PROFILES.md)。
+详细 schema、合并策略和示例见 [docs/ProjectProfiles.md](docs/ProjectProfiles.md)。
 
 ## 安全边界
 
@@ -90,25 +93,25 @@ python scripts/workflow-cli.py profile validate ./profiles/team-stack
 ## 任务工作流
 
 ```bash
-python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 --files src/app/example.py
-python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for planner
-python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for worker
-python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for watchdog
-python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for archive
+python scripts/workflow-cli.py stage AgentContext/Tasks/GD-2026-0001 --files src/app/example.py
+python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for planner
+python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for worker
+python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for watchdog
+python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for archive
 ```
 
-v4.0 任务必须记录 Project Profile layer 版本和 Profile Hash；Watchdog/archive 会把任务哈希与项目锁文件比对。v3.1 任务不自动迁移，见 [docs/MIGRATION_v3.1_to_v4.0.md](docs/MIGRATION_v3.1_to_v4.0.md)。
+v4.0 任务必须记录 Project Profile layer 版本和 Profile Hash；Watchdog/archive 会把任务哈希与项目锁文件比对。v3.1 任务不自动迁移，见 [docs/MigrationV3.1ToV4.0.md](docs/MigrationV3.1ToV4.0.md)。
 
 ## 目录
 
 | 路径 | 作用 |
 | --- | --- |
 | `AGENTS.md` | v4.0 工作流宪法、角色、状态机、路由和红线 |
-| `docs/DESIGN_CHARTER.md` | 设计与需求总纲 |
-| `docs/USAGE.md` | 创建、装配、任务、验收和同步手册 |
-| `docs/PROJECT_PROFILES.md` | 声明式 Profile 规范 |
+| `docs/DesignCharter.md` | 设计与需求总纲 |
+| `docs/Usage.md` | 创建、装配、任务、验收和同步手册 |
+| `docs/ProjectProfiles.md` | 声明式 Profile 规范 |
 | `scripts/workflow-cli.py` | 统一 CLI（创建、装配、自检、同步、stage、validate 与 REPL） |
-| `scripts/workflow_kit/` | 装配运行时、FEED_DROP 与交接校验模块 |
+| `scripts/workflow_kit/` | 装配运行时、FeedDrop 与交接校验模块 |
 | `profiles/` | 内置可组合 layer 及托管块/seed 资源 |
 | `skills/` | 8 个正交角色技能 |
 | `templates/` | Python 与 Unity starter 的业务骨架资源 |

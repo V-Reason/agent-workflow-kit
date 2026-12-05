@@ -23,9 +23,12 @@ COMMANDS: tuple[Command, ...] = (
     Command("create", "新建项目或空 Unity 工程", (), "[dir]"),
     Command("attach", "装配现有项目或追加层", (), "[dir]"),
     Command("sync", "检查或同步套件更新", (), "[dir]"),
+    Command("reinstall", "清理并重装工作流文件", (), "[dir]"),
+    Command("backup", "备份当前工作流文件", (), "[dir]"),
+    Command("remove", "移除项目中的工作流文件", (), "[dir]"),
     Command("profile", "管理声明式 profile", (), "<list|validate|init>"),
     Command("wizard", "极简引导装配"),
-    Command("stage", "生成 FEED_DROP 与补料轮", (), "<task_dir>"),
+    Command("stage", "生成 FeedDrop 与补料轮", (), "<task_dir>"),
     Command("validate", "校验交接包与 Diff 边界", (), "[task_dir]"),
     Command("status", "查看托管状态", (), "[dir]"),
     Command("doctor", "离线完整性自检", (), "[dir]"),
@@ -40,7 +43,7 @@ for _command in COMMANDS:
         COMMAND_MAP[_alias] = _command
 
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("装配与同步", ("create", "attach", "sync", "profile", "wizard")),
+    ("装配与同步", ("create", "attach", "sync", "reinstall", "backup", "remove", "profile", "wizard")),
     ("任务与门禁", ("stage", "validate")),
     ("状态与会话", ("project", "status", "doctor", "help", "clear", "quit")),
 )
