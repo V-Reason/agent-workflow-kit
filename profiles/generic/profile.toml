@@ -5,7 +5,7 @@ display_name = "Generic Project"
 description = "语言无关的项目 README、工作流入口与基础校验"
 requires = ["core"]
 conflicts = []
-required_paths = ["README.md", "AI_Context/PROJECT_BOARD.md"]
+required_paths = ["README.md", "AgentContext/ProjectBoard.md"]
 recommended_gates = ["python scripts/workflow-cli.py doctor ."]
 
 [detection]

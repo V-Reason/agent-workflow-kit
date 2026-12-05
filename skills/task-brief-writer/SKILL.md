@@ -24,7 +24,7 @@ description: v4.0 工程任务书撰写插件。供 Planner 产出 0.Metadata + 
 （只给 CEO/Planner 审阅，Worker 忽略）
 ```
 
-包裹线内不得混入闲谈、备选方案过程或未决问题。单文件 `PLAN_vNN.md` 可不需要包裹线，但正文仍须自足。
+包裹线内不得混入闲谈、备选方案过程或未决问题。单文件 `Plan-vNN.md` 可不需要包裹线，但正文仍须自足。
 
 ## 三、固定骨架
 
@@ -41,10 +41,10 @@ description: v4.0 工程任务书撰写插件。供 Planner 产出 0.Metadata + 
 - Planner: 模型 + 模式 + 档位
 - Worker: 模型 + Agent 模式 + 档位
 - Watchdog: 所需独立实例 / 模型 + 档位
-- Context: 00_CONTEXT_MANIFEST.md + Base Commit
+- Context: 00-ContextManifest.md + Base Commit
 - Workflow Version: v4.0
-- Project Profile: 从 AI_Context/WORKFLOW_LOCK.toml 的 layer_versions 原样复制
-- Profile Hash: 从 AI_Context/WORKFLOW_LOCK.toml 原样复制
+- Project Profile: 从 AgentContext/WorkflowLock.toml 的 layer_versions 原样复制
+- Profile Hash: 从 AgentContext/WorkflowLock.toml 原样复制
 - Computer-Use Authorization: NONE 或
   `AUTHORIZED: TARGET=<窗口/应用>; ACTIONS=<动作白名单>; SCOPE=<目录/场景范围>`
 - Execution Attempt Cap: A01–A03
@@ -66,7 +66,7 @@ description: v4.0 工程任务书撰写插件。供 Planner 产出 0.Metadata + 
 ## 14. Approval
 ```
 
-状态只能由 Planner 写 `DRAFT` / `NEED_INVESTIGATION`。CEO 批准后可改为 `APPROVED`，并由独立 `APPROVAL_RECORD.md` 锁定版本、写入边界与 Computer-Use 授权。
+状态只能由 Planner 写 `DRAFT` / `NEED_INVESTIGATION`。CEO 批准后可改为 `APPROVED`，并由独立 `ApprovalRecord.md` 锁定版本、写入边界与 Computer-Use 授权。
 
 ## 四、章节质量标准
 
@@ -80,7 +80,7 @@ description: v4.0 工程任务书撰写插件。供 Planner 产出 0.Metadata + 
 
 ### 3 Current State
 
-每条事实标记 VERIFIED / OBSERVED / INFERRED / UNKNOWN / STALE。引用 `FEED_DROP` 文件时必须给出原路径映射。
+每条事实标记 VERIFIED / OBSERVED / INFERRED / UNKNOWN / STALE。引用 `FeedDrop` 文件时必须给出原路径映射。
 
 ### 4 Constraints
 
@@ -122,7 +122,7 @@ description: v4.0 工程任务书撰写插件。供 Planner 产出 0.Metadata + 
 
 ### 10 Test Plan
 
-用 `AC / Command / Action / CWD / Expected` 表覆盖所有 AC。只引用项目 `BUILD_AND_TEST.md` 已登记且本环境真实可跑的命令；GUI 动作明确执行人。无法运行的环境门禁必须标 `NOT RUN`。
+用 `AC / Command / Action / CWD / Expected` 表覆盖所有 AC。只引用项目 `BuildAndTest.md` 已登记且本环境真实可跑的命令；GUI 动作明确执行人。无法运行的环境门禁必须标 `NOT RUN`。
 
 ### 11 Risks
 
@@ -140,19 +140,19 @@ description: v4.0 工程任务书撰写插件。供 Planner 产出 0.Metadata + 
 
 Planner 留空给 CEO。批准内容包括 Plan 版本、允许文件、条件、禁止项、批准人和时间；不得由 Planner 预先代填。
 
-## 五、FEED_DROP 与 NEED_FILES
+## 五、FeedDrop 与 NeedFiles
 
-计划 Metadata 引用 `00_CONTEXT_MANIFEST.md`，不引用旧 Markdown 上下文包。
+计划 Metadata 引用 `00-ContextManifest.md`，不引用旧 Markdown 上下文包。
 
-Agent Planner 可直接读取普通仓库文件，不应生成 NEED_FILES。Chat Planner 的当前暂存不足且未知项直接改变设计或验收时：
+Agent Planner 可直接读取普通仓库文件，不应生成 NeedFiles。Chat Planner 的当前暂存不足且未知项直接改变设计或验收时：
 
 ```text
-NEED_FILES
+NeedFiles
 - path/to/file
 轮次目的：该文件将解决哪个具体未知问题
 ```
 
-Secretary 运行 `--append --reason ... --files ...`，自动创建下一个 `NEED_FILES/ROUND_NN/`。历史轮次、原基线和 SHA-256 记录均保持 append-only；候选文件不补。
+Secretary 运行 `--append --reason ... --files ...`，自动创建下一个 `NeedFiles/RoundNN/`。历史轮次、原基线和 SHA-256 记录均保持 append-only；候选文件不补。
 
 ## 六、L0 mini 任务书
 

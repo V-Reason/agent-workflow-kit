@@ -9,4 +9,4 @@
 3. UI 动画（缩放、飘字）用 unscaled 时间（`Time.unscaledDeltaTime` / Tween unscaled 模式），顿帧不冻结 UI。
 4. 文本更新避免每帧字符串拼接（Hot-Path 0 GC）；数字滚动用增量缓存。
 
-本目录当前为空骨架（仅 asmdef 与本说明）；新增代码前先在 `AI_Context/MODULE_MAP.md` 登记行。
+本目录当前为空骨架（仅 asmdef 与本说明）；新增代码前先在 `AgentContext/ModuleMap.md` 登记行。

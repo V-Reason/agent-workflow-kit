@@ -7,8 +7,8 @@ requires = []
 conflicts = []
 required_paths = [
   "AGENTS.md",
-  "AI_Context/PROJECT_BOARD.md",
-  "AI_Context/TASKS/_templates/TASK_BRIEF.md",
+  "AgentContext/ProjectBoard.md",
+  "AgentContext/Tasks/Templates/TaskBrief.md",
   "scripts/workflow-cli.py",
   "scripts/workflow_kit/stage_context.py",
   "scripts/workflow_kit/validate_handover.py",
@@ -16,8 +16,8 @@ required_paths = [
 ]
 recommended_gates = [
   "python scripts/workflow-cli.py doctor .",
-  "python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN",
-  "python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for planner",
+  "python scripts/workflow-cli.py stage AgentContext/Tasks/GD-YYYY-NNNN",
+  "python scripts/workflow-cli.py validate AgentContext/Tasks/GD-YYYY-NNNN --for planner",
 ]
 
 [detection]
@@ -46,20 +46,20 @@ exclude = ["__pycache__", "*.pyc", "*.pyo"]
 
 [[actions]]
 type = "copy_tree"
-source = "files/AI_Context/TASKS/_templates"
-target = "AI_Context/TASKS/_templates"
+source = "files/AgentContext/Tasks/Templates"
+target = "AgentContext/Tasks/Templates"
 ownership = "KIT_OWNED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/TASKS/.gitkeep"
-target = "AI_Context/TASKS/.gitkeep"
+source = "files/AgentContext/Tasks/.gitkeep"
+target = "AgentContext/Tasks/.gitkeep"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/EVIDENCE/.gitkeep"
-target = "AI_Context/EVIDENCE/.gitkeep"
+source = "files/AgentContext/Evidence/.gitkeep"
+target = "AgentContext/Evidence/.gitkeep"
 ownership = "SEEDED"
 
 [[actions]]
@@ -82,66 +82,66 @@ block_id = "core"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/PROJECT_BOARD.md"
-target = "AI_Context/PROJECT_BOARD.md"
+source = "files/AgentContext/ProjectBoard.md"
+target = "AgentContext/ProjectBoard.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/PROJECT_OVERVIEW.md"
-target = "AI_Context/PROJECT_OVERVIEW.md"
+source = "files/AgentContext/ProjectOverview.md"
+target = "AgentContext/ProjectOverview.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/ARCHITECTURE.md"
-target = "AI_Context/ARCHITECTURE.md"
+source = "files/AgentContext/Architecture.md"
+target = "AgentContext/Architecture.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/MODULE_MAP.md"
-target = "AI_Context/MODULE_MAP.md"
+source = "files/AgentContext/ModuleMap.md"
+target = "AgentContext/ModuleMap.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/DEPENDENCIES.md"
-target = "AI_Context/DEPENDENCIES.md"
+source = "files/AgentContext/Dependencies.md"
+target = "AgentContext/Dependencies.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/BUILD_AND_TEST.md"
-target = "AI_Context/BUILD_AND_TEST.md"
+source = "files/AgentContext/BuildAndTest.md"
+target = "AgentContext/BuildAndTest.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/CODING_STANDARDS.md"
-target = "AI_Context/CODING_STANDARDS.md"
+source = "files/AgentContext/CodingStandards.md"
+target = "AgentContext/CodingStandards.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/KNOWN_ISSUES.md"
-target = "AI_Context/KNOWN_ISSUES.md"
+source = "files/AgentContext/KnownIssues.md"
+target = "AgentContext/KnownIssues.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/DECISION_LOG.md"
-target = "AI_Context/DECISION_LOG.md"
+source = "files/AgentContext/DecisionLog.md"
+target = "AgentContext/DecisionLog.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/METRICS.md"
-target = "AI_Context/METRICS.md"
+source = "files/AgentContext/Metrics.md"
+target = "AgentContext/Metrics.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AI_Context/README_AI.md"
-target = "AI_Context/README_AI.md"
+source = "files/AgentContext/AgentReadme.md"
+target = "AgentContext/AgentReadme.md"
 ownership = "SEEDED"

@@ -11,4 +11,4 @@
 5. 高频生成物（弹幕、跳字、特效）强制对象池，池设 `maxSize` 与溢出策略。
 6. 注释预算净零；新文件类名 = 文件名（PascalCase）。
 
-本目录当前为空骨架（仅 asmdef 与本说明）；新增代码前先在 `AI_Context/MODULE_MAP.md` 登记行。
+本目录当前为空骨架（仅 asmdef 与本说明）；新增代码前先在 `AgentContext/ModuleMap.md` 登记行。

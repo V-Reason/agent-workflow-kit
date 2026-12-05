@@ -10,9 +10,9 @@ namespace AgentWorkflow.EditorTools
         private static readonly string[] RequiredFiles =
         {
             "AGENTS.md",
-            "AI_Context/WORKFLOW_PROFILE.toml",
-            "AI_Context/WORKFLOW_LOCK.toml",
-            "AI_Context/PROJECT_BOARD.md",
+            "AgentContext/WorkflowProfile.toml",
+            "AgentContext/WorkflowLock.toml",
+            "AgentContext/ProjectBoard.md",
             "scripts/workflow-cli.py",
             "scripts/workflow_kit/stage_context.py",
             "scripts/workflow_kit/validate_handover.py",

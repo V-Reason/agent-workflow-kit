@@ -10,4 +10,4 @@ uv run mypy
 uv run pytest
 ```
 
-`AI_Context/` 必须被静态检查与测试收集器排除。
+`AgentContext/` 必须被静态检查与测试收集器排除。

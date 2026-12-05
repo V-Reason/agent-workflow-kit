@@ -1,7 +1,7 @@
 # Agent Workflow Kit v4.0：AI 物理投喂箱只存在于本地
-AI_Context/TASKS/**/FEED_DROP/
-AI_Context/TASKS/**/NEED_FILES/
-AI_Context/.workflow-cache/
+AgentContext/Tasks/**/FeedDrop/
+AgentContext/Tasks/**/NeedFiles/
+AgentContext/.workflow-cache/
 __pycache__/
 *.py[cod]
 

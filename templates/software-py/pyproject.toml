@@ -26,7 +26,7 @@ packages = ["src/app"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
-extend-exclude = ["AI_Context"]
+extend-exclude = ["AgentContext"]
 
 [tool.ruff.lint]
 select = [
@@ -51,11 +51,11 @@ select = [
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
-norecursedirs = [".*", "AI_Context", "build", "dist"]
+norecursedirs = [".*", "AgentContext", "build", "dist"]
 addopts = "-ra --strict-markers"
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 files = ["src", "tests"]
-exclude = ["^AI_Context/"]
+exclude = ["^AgentContext/"]

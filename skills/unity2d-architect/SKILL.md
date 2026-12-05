@@ -25,7 +25,7 @@ Assets/Tests/Editor/              GAMEDEV.Tests.Editor
 硬约束：
 
 1. `GAMEDEV.EditorTools` 只引用 `GAMEDEV.Core`。
-2. v4.0 工作流审计入口为 Unity 菜单 `Tools > Agent Workflow > Workflow Audit`；若项目另有 headless 入口，必须由 `AI_Context/BUILD_AND_TEST.md` 登记并真实运行。
+2. v4.0 工作流审计入口为 Unity 菜单 `Tools > Agent Workflow > Workflow Audit`；若项目另有 headless 入口，必须由 `AgentContext/BuildAndTest.md` 登记并真实运行。
 3. Runtime 与 Editor 目录物理隔离。
 4. 新增 asmdef、修改 references、ProjectSettings、Packages manifest 或渲染管线必须升风险并重新审批。
 
@@ -71,7 +71,7 @@ Assets/Tests/Editor/              GAMEDEV.Tests.Editor
 python scripts/workflow-cli.py doctor .
 ```
 
-Unity 菜单审计与 Test Runner 默认是 `UNITY_GUI_REQUIRED`。任何 headless 审计命令都必须先引用项目 `AI_Context/BUILD_AND_TEST.md` 中已登记的入口，不得复用未安装的旧 `RunBatchAudit`。
+Unity 菜单审计与 Test Runner 默认是 `UNITY_GUI_REQUIRED`。任何 headless 审计命令都必须先引用项目 `AgentContext/BuildAndTest.md` 中已登记的入口，不得复用未安装的旧 `RunBatchAudit`。
 
 ## 七、输出格式
 
@@ -83,7 +83,7 @@ Unity 菜单审计与 Test Runner 默认是 `UNITY_GUI_REQUIRED`。任何 headle
 4. 性能预算与 Hot Path 风险。
 5. 编译、测试、审计、场景和 Profiler 验证矩阵。
 6. CEO 手工资产清单与 GUI 执行人草案（路径、动作、期望、判据、Computer-Use 授权）。
-7. 待补 FEED_DROP 文件。
+7. 待补 FeedDrop 文件。
 
 ## 八、DoD
 

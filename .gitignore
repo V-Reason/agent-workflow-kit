@@ -29,8 +29,8 @@ logs/
 *.log
 
 # AI 物理投喂箱只存在于本地
-AI_Context/TASKS/**/FEED_DROP/
-AI_Context/TASKS/**/NEED_FILES/
+AgentContext/Tasks/**/FeedDrop/
+AgentContext/Tasks/**/NeedFiles/
 
 # 编辑器与系统
 .idea/
