@@ -78,7 +78,7 @@ Created At: <YYYY-MM-DD HH:MM 时区> / Approved By: <留空> / Approved At: <�
 ## 10. Test Plan
 | AC | Command / Action | CWD | Expected |
 | --- | --- | --- | --- |
-| AC-01 | `python scripts/workflow.py doctor .` + Unity Workflow Audit | <ProjectRoot> | 离线通过；GUI 审计 FAIL = 0 |
+| AC-01 | `python scripts/workflow-cli.py doctor .` + Unity Workflow Audit | <ProjectRoot> | 离线通过；GUI 审计 FAIL = 0 |
 | AC-02 | Window > General > Test Runner > EditMode > Run All | Editor | 全绿，记录通过数 |
 | AC-03 | <CEO 场景实跑与观察点> | <场景> | <期望结果> |
 

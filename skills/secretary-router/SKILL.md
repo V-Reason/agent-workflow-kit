@@ -70,13 +70,13 @@ description: v4.0 项目秘书与 Router（Agent 模式）。负责需求登记�
 Agent Planner 默认只需要固定 L1/L2 基线，Planner 自行只读检索仓库：
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-YYYY-NNNN
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN
 ```
 
 Chat Planner 缺仓库时，才选择直接决定设计或验收的最小真实文件：
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-YYYY-NNNN \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN \
   --files path/to/file.py [more/path.cs ...]
 ```
 
@@ -96,7 +96,7 @@ Agent Planner 能直接读取仓库，普通源码缺口不触发本流程。只
 3. 使用：
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-YYYY-NNNN \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN \
   --append --reason "<本轮解决的未知项>" \
   --files path/to/file [more/path]
 ```

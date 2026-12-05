@@ -23,16 +23,16 @@
 
 - 项目看板：`AI_Context/PROJECT_BOARD.md`
 - 上下文：`00_CONTEXT_MANIFEST.md` + `FEED_DROP/`
-- 项目装配与自检：`scripts/workflow.py`
+- 项目装配与自检：`scripts/workflow-cli.py`
 - 施工员：`worker-engine`
 - 独立监察：`watchdog-inspector`
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001 --files Assets/Scripts/Core/GameClock.cs
-python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001 \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 --files Assets/Scripts/Core/GameClock.cs
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 \
   --append --reason "<未解决未知项>" --files Assets/Scripts/Core/Extra.cs
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for worker
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for watchdog
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for worker
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for watchdog
 ```
 
 ## 3. 门禁
@@ -41,8 +41,8 @@ python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for watchdog
 | --- | --- | --- |
 | 程序集编译 | Unity 打开工程（默认 CEO） | Console 0 error |
 | EditMode | Test Runner > EditMode > Run All | `UNITY_GUI_REQUIRED`，由 CEO 或专项授权 Worker 执行 |
-| 工作流审计 | `python scripts/workflow.py doctor .` + Unity `Tools > Agent Workflow > Workflow Audit` | 离线 doctor 通过；Unity 菜单 FAIL = 0 |
-| 交接包 | `validate_handover.py --for watchdog` | exit 0 |
+| 工作流审计 | `python scripts/workflow-cli.py doctor .` + Unity `Tools > Agent Workflow > Workflow Audit` | 离线 doctor 通过；Unity 菜单 FAIL = 0 |
+| 交接包 | `workflow-cli.py validate --for watchdog` | exit 0 |
 
 Unity Editor 菜单审计属于 GUI 门禁；没有登记的 headless 入口时不得臆造批处理命令。
 

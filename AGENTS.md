@@ -13,7 +13,7 @@
 
 ## 0A. Project Profile 与项目装配
 
-- v4.0 项目的唯一装配入口是 `scripts/workflow.py`；不得再用“复制模板 + 手工合并 Unity 文件”作为默认流程。
+- v4.0 项目的唯一装配入口是 `scripts/workflow-cli.py`；不得再用“复制模板 + 手工合并 Unity 文件”作为默认流程。
 - 项目配置写入 `AI_Context/WORKFLOW_PROFILE.toml`，机器锁写入 `AI_Context/WORKFLOW_LOCK.toml`；两者必须同时存在。
 - 装配由有序、可组合的声明式 layer 组成：`core` 必需，`generic` 提供通用项目骨架，`python`/`python-starter` 与 `unity2d`/`unity2d-starter` 提供技术栈能力。
 - Profile 只允许声明文件、变量、检测、seed、托管块和安全合并动作；禁止执行 profile 自带代码。
@@ -132,7 +132,7 @@ AI_Context/TASKS/GD-YYYY-NNNN/
   CONTEXT_UPDATE_PROPOSAL.md
 ```
 
-`stage_context.py` 自动装入：
+`workflow-cli.py stage` 自动装入：
 
 - `L1__PROJECT_OVERVIEW.md`
 - `L1__CODING_STANDARDS.md`
@@ -163,14 +163,14 @@ AI_Context/TASKS/GD-YYYY-NNNN/
 - Attention Queue：只列需要 CEO 拍板、手工操作、异常排查或签收的阻断。
 - Ticket Index：Task ID、级别、状态、分支、当前 PLAN、变更模块摘要、一句话结论。
 
-Secretary 接单时最多向 CEO 问 **1 个**具体问题。只有 Chat Planner 缺仓库或出现仓库外/敏感/冻结快照异常时，才用 `stage_context.py --append --reason ... --files ...` 创建下一轮；Agent Planner 自行只读检索。验收后只依据实际 diff 起草回写提案，不直接改长期上下文正文。
+Secretary 接单时最多向 CEO 问 **1 个**具体问题。只有 Chat Planner 缺仓库或出现仓库外/敏感/冻结快照异常时，才用 `workflow-cli.py stage --append --reason ... --files ...` 创建下一轮；Agent Planner 自行只读检索。验收后只依据实际 diff 起草回写提案，不直接改长期上下文正文。
 
 ## 7. 统一交接包
 
 | 文件 | 提供者 | 作用 |
 | --- | --- | --- |
 | TASK_BRIEF.md | CEO / Secretary | 目标、背景、约束、预期 |
-| 00_CONTEXT_MANIFEST.md | stage_context.py | Base Commit、Token、映射、排除、目录摘要 |
+| 00_CONTEXT_MANIFEST.md | workflow-cli.py stage | Base Commit、Token、映射、排除、目录摘要 |
 | FEED_DROP/ | Secretary | 真实源文件物理投喂箱 |
 | NEED_FILES/ROUND_NN/ | Secretary | Chat/异常分轮增量补料；不覆盖基线 |
 | RECON_REPORT.md | 只读取材 | 按需调查事实 |
@@ -297,10 +297,8 @@ agent-workflow-kit/
     unity2d/
     unity2d-starter/
   scripts/
-    workflow.py
+    workflow-cli.py
     workflow_kit/
-    stage_context.py
-    validate_handover.py
   tests/
   skills/                 # 8 个正交技能
   templates/
@@ -308,35 +306,35 @@ agent-workflow-kit/
     unity2d/
 ```
 
-### workflow.py
+### workflow-cli.py
 
 ```bash
-python scripts/workflow.py
-python scripts/workflow.py create <path> --layers core,generic --name "<name>" [--yes]
-python scripts/workflow.py attach <path> --layers core,generic,python [--yes]
-python scripts/workflow.py status <path> [--json]
-python scripts/workflow.py doctor <path> [--json]
-python scripts/workflow.py sync <path> --from <kit-root> [--check|--apply]
-python scripts/workflow.py profile list|validate|init
+python scripts/workflow-cli.py
+python scripts/workflow-cli.py create <path> --layers core,generic --name "<name>" [--yes]
+python scripts/workflow-cli.py attach <path> --layers core,generic,python [--yes]
+python scripts/workflow-cli.py status <path> [--json]
+python scripts/workflow-cli.py doctor <path> [--json]
+python scripts/workflow-cli.py sync <path> [--from <kit-root>] [--check|--apply]
+python scripts/workflow-cli.py profile list|validate|init
 ```
 
-### stage_context.py
+### stage 子命令
 
 ```bash
-python scripts/stage_context.py <task_dir> [--files p1 p2 ...] [--from-list file] \
+python scripts/workflow-cli.py stage <task_dir> [--files p1 p2 ...] [--from-list file] \
   [--no-chat-safe] [--git-diff N] [--budget-limit 150000] [--json]
-python scripts/stage_context.py <task_dir> --append --reason "<本轮未知项>" \
+python scripts/workflow-cli.py stage <task_dir> --append --reason "<本轮未知项>" \
   --files p1 p2 ... [--from-list file] [--json]
 ```
 
-### validate_handover.py
+### validate 子命令
 
 ```bash
-python scripts/validate_handover.py <task_dir> --for planner
-python scripts/validate_handover.py <task_dir> --for worker
-python scripts/validate_handover.py <task_dir> --for watchdog
-python scripts/validate_handover.py <task_dir> --for archive
-python scripts/validate_handover.py <task_dir> --l0 --for archive
+python scripts/workflow-cli.py validate <task_dir> --for planner
+python scripts/workflow-cli.py validate <task_dir> --for worker
+python scripts/workflow-cli.py validate <task_dir> --for watchdog
+python scripts/workflow-cli.py validate <task_dir> --for archive
+python scripts/workflow-cli.py validate <task_dir> --l0 --for archive
 ```
 
 v4.0 只接受 `planner|worker|watchdog|archive`；旧模式值会失败并提示新枚举。`--json` 输出机器可读结果，`--list` 列出必查件。watchdog/archive 自动审计批准 Base Commit 到工作区的 Git Diff；非 Git 任务显式 WARN，不能声称范围已机器验证。结构校验不能替代编译、测试与 CEO 验收。

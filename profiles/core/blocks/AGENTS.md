@@ -1,6 +1,6 @@
 # Agent Workflow Kit v4.0 托管规则
 
-> 本段由 `scripts/workflow.py` 托管。可在标记外添加项目规则，不要手工编辑标记内内容。
+> 本段由 `scripts/workflow-cli.py` 托管。可在标记外添加项目规则，不要手工编辑标记内内容。
 
 - 工作流版本：`v4.0`。
 - 标准 L1/L2 必须经过 STAGING、HUMAN_APPROVAL、EXECUTING、独立 WATCHDOG_VERIFY 和 CEO_ACCEPTANCE。

@@ -141,9 +141,9 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
         "AGENTS.md",
         "AI_Context/PROJECT_BOARD.md",
         "AI_Context/TASKS/_templates/TASK_BRIEF.md",
-        "scripts/workflow.py",
-        "scripts/stage_context.py",
-        "scripts/validate_handover.py",
+        "scripts/workflow-cli.py",
+        "scripts/workflow_kit/stage_context.py",
+        "scripts/workflow_kit/validate_handover.py",
     ]
     for relative in required:
         if not (project_root / relative).is_file():

@@ -1,7 +1,7 @@
 # 00 CONTEXT MANIFEST — GD-YYYY-NNNN
 
 > 不要手工拼接源码。复制任务目录后运行：
-> `python scripts/stage_context.py AI_Context/TASKS/GD-YYYY-NNNN --files <Unity/C# paths>`
+> `python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN --files <Unity/C# paths>`
 
 - Workflow Version: v4.0
 - Project Profile: <layer_versions>

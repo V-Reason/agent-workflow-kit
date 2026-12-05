@@ -297,10 +297,8 @@ def _workflow_gitignore_fragment(layer_ids: tuple[str, ...] | list[str]) -> str:
         "/AGENTS.md",
         "/AI_Context/",
         "/.agents/skills/",
-        "/scripts/workflow.py",
+        "/scripts/workflow-cli.py",
         "/scripts/workflow_kit/",
-        "/scripts/stage_context.py",
-        "/scripts/validate_handover.py",
     ]
     if "unity2d" in layer_ids:
         lines.extend(
@@ -393,7 +391,7 @@ def assemble_project(
             raise UsageError(
                 "以下 layer 只允许 create，不允许 attach："
                 + ", ".join(create_only)
-                + f"；若为新建空项目，请改用：`workflow.py create <path> --layers {joined_layers}`"
+                + f"；若为新建空项目，请改用：`workflow-cli.py create <path> --layers {joined_layers}`"
             )
     _validate_profile_detection(project_root, layers, mode)
 

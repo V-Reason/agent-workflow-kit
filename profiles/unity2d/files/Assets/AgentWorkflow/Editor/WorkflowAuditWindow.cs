@@ -13,9 +13,9 @@ namespace AgentWorkflow.EditorTools
             "AI_Context/WORKFLOW_PROFILE.toml",
             "AI_Context/WORKFLOW_LOCK.toml",
             "AI_Context/PROJECT_BOARD.md",
-            "scripts/workflow.py",
-            "scripts/stage_context.py",
-            "scripts/validate_handover.py",
+            "scripts/workflow-cli.py",
+            "scripts/workflow_kit/stage_context.py",
+            "scripts/workflow_kit/validate_handover.py",
             ".agents/skills/worker-engine/SKILL.md",
         };
 

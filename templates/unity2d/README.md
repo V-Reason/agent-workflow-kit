@@ -8,7 +8,7 @@
 2. 运行：
 
 ```bash
-python scripts/workflow.py attach <unity-project> \
+python scripts/workflow-cli.py create <unity-project> \
   --layers core,generic,unity2d,unity2d-starter --yes
 ```
 

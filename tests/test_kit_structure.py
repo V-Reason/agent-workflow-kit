@@ -116,6 +116,7 @@ class UnityAssemblyTests(unittest.TestCase):
         self.assertIn("FAIL=0", text)
         self.assertIn("AI_Context/PROJECT_BOARD.md", text)
         self.assertIn("AI_Context/WORKFLOW_LOCK.toml", text)
+        self.assertIn("scripts/workflow-cli.py", text)
         self.assertIn(".agents/skills/worker-engine/SKILL.md", text)
 
     def test_unity_brief_has_no_python_toolchain_residue(self) -> None:

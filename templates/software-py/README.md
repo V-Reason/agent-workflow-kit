@@ -5,7 +5,7 @@
 ## 通过 v4.0 装配器使用
 
 ```bash
-python scripts/workflow.py create <project> \
+python scripts/workflow-cli.py create <project> \
   --layers core,generic,python,python-starter --yes
 ```
 
@@ -27,12 +27,12 @@ python scripts/workflow.py create <project> \
 ## 首个任务
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001 \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 \
   --files src/app/interfaces/cli.py
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for planner
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for worker
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for watchdog
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for archive
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for planner
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for worker
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for watchdog
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for archive
 ```
 
 `FEED_DROP/` 与 `NEED_FILES/ROUND_NN/` 只存在于本地并被 Git 忽略；`00_CONTEXT_MANIFEST.md` 入库保存来源、Token、SHA-256 与 append-only 轮次索引。

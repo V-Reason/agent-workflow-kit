@@ -15,18 +15,18 @@
 - 任务目录：`AI_Context/TASKS/GD-YYYY-NNNN/`
 - 看板：`AI_Context/PROJECT_BOARD.md`
 - 上下文：`00_CONTEXT_MANIFEST.md` + `FEED_DROP/`
-- 项目装配与自检：`scripts/workflow.py`
+- 项目装配与自检：`scripts/workflow-cli.py`
 - 施工员：`worker-engine`
 - 独立监察：`watchdog-inspector`
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001 --files src/app/example.py
-python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001 \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 --files src/app/example.py
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 \
   --append --reason "<未解决未知项>" --files src/app/extra.py
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for planner
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for worker
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for watchdog
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for archive
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for planner
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for worker
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for watchdog
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for archive
 ```
 
 ## 2. 门禁命令

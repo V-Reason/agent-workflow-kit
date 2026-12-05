@@ -29,14 +29,14 @@ uv sync
 ## 上下文与交接
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-YYYY-NNNN --files src/app/example.py
-python scripts/stage_context.py AI_Context/TASKS/GD-YYYY-NNNN \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN --files src/app/example.py
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN \
   --append --reason "<chat planner 未解决的具体未知项>" \
   --files src/app/extra.py
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for planner
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for worker
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for watchdog
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for archive
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for planner
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for worker
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for watchdog
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for archive
 ```
 
 ## V0–V5

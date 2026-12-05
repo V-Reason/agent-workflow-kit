@@ -162,10 +162,8 @@ agent-workflow-kit/
 │   ├── PROJECT_PROFILES.md          # 声明式 Project Profile schema
 │   └── MIGRATION_v3.1_to_v4.0.md    # v3.1 → v4.0 迁移
 ├── scripts/
-│   ├── workflow.py                  # 创建、装配、status/doctor/sync/profile 入口
-│   ├── workflow_kit/                # 纯标准库装配运行时
-│   ├── stage_context.py             # FEED_DROP、NEED_FILES、Manifest 与 Profile 身份
-│   └── validate_handover.py         # v4.0 交接、证据、Profile 与 Diff 门禁
+│   ├── workflow-cli.py              # 统一 CLI 与极简 REPL 入口
+│   └── workflow_kit/                # 装配运行时、FEED_DROP 与交接门禁模块
 ├── tests/
 │   └── test_*.py                    # 装配、模板、上下文与门禁回归
 ├── skills/                          # 8 个权责零重叠的技能（4 核心 + 1 写作插件 + 3 只读顾问）

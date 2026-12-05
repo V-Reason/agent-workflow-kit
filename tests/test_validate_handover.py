@@ -12,12 +12,10 @@ import unittest
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
-_SPEC = importlib.util.spec_from_file_location(
-    "validate_handover", _ROOT / "scripts" / "validate_handover.py"
-)
-vh = importlib.util.module_from_spec(_SPEC)
-sys.modules["validate_handover"] = vh
-_SPEC.loader.exec_module(vh)
+_SCRIPTS_DIR = _ROOT / "scripts"
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+from workflow_kit import validate_handover as vh  # noqa: E402
 
 TASK_ID = "GD-2026-0001"
 COMMIT_HASH = "b64326037c36ff8dce842d0496d4c0894532ae7c"
@@ -1132,7 +1130,8 @@ class TestCliContract(unittest.TestCase):
         result = subprocess.run(
             [
                 sys.executable,
-                str(_ROOT / "scripts" / "validate_handover.py"),
+                str(_ROOT / "scripts" / "workflow-cli.py"),
+                "validate",
                 "--list",
                 "--for",
                 "exec" + "utor",

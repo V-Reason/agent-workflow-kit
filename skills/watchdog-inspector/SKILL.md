@@ -20,7 +20,7 @@ description: v4.0 独立监察员 Watchdog。L1/L2 必须用独立会话或独�
 L1/L2 进入验证前运行：
 
 ```bash
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for watchdog
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for watchdog
 ```
 
 结构校验失败即退回，不进入门禁。随后核对：
@@ -85,7 +85,7 @@ Watchdog 结论建议: PASS / PASS WITH WARNINGS / FAIL
 模板交付时 `用户决定` 保留选项；CEO 签收后必须改成单一值。最终归档运行：
 
 ```bash
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for archive
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for archive
 ```
 
 ## 六、软故障巡检

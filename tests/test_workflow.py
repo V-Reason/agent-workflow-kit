@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
-_WORKFLOW = _ROOT / "scripts" / "workflow.py"
+_WORKFLOW = _ROOT / "scripts" / "workflow-cli.py"
 
 
 def _run(
@@ -39,6 +39,7 @@ class WorkflowCreateTests(unittest.TestCase):
             project = Path(temp) / "wizard"
             result = _run(
                 stdin=(
+                    "/wizard\n"
                     "1\n"
                     f"{project}\n"
                     "Wizard Project\n"
@@ -46,6 +47,7 @@ class WorkflowCreateTests(unittest.TestCase):
                     "n\n"
                     "y\n"
                     "y\n"
+                    "/quit\n"
                 )
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -72,8 +74,12 @@ class WorkflowCreateTests(unittest.TestCase):
             self.assertTrue((project / "AGENTS.md").is_file())
             self.assertTrue((project / "AI_Context" / "WORKFLOW_PROFILE.toml").is_file())
             self.assertTrue((project / "AI_Context" / "WORKFLOW_LOCK.toml").is_file())
-            self.assertTrue((project / "scripts" / "workflow.py").is_file())
-            self.assertTrue((project / "scripts" / "stage_context.py").is_file())
+            self.assertTrue((project / "scripts" / "workflow-cli.py").is_file())
+            self.assertTrue((project / "scripts" / "workflow_kit" / "stage_context.py").is_file())
+            self.assertTrue((project / "scripts" / "workflow_kit" / "validate_handover.py").is_file())
+            self.assertFalse((project / "scripts" / "workflow.py").exists())
+            self.assertFalse((project / "scripts" / "stage_context.py").exists())
+            self.assertFalse((project / "scripts" / "validate_handover.py").exists())
             self.assertTrue(
                 (project / ".agents" / "skills" / "worker-engine" / "SKILL.md").is_file()
             )
@@ -84,9 +90,7 @@ class WorkflowCreateTests(unittest.TestCase):
                 ),
             )
             for source in [
-                _ROOT / "scripts" / "workflow.py",
-                _ROOT / "scripts" / "stage_context.py",
-                _ROOT / "scripts" / "validate_handover.py",
+                _ROOT / "scripts" / "workflow-cli.py",
                 *_ROOT.glob("scripts/workflow_kit/*.py"),
             ]:
                 relative = source.relative_to(_ROOT)
@@ -171,6 +175,7 @@ class WorkflowCreateTests(unittest.TestCase):
             project = Path(temp) / "wizard-untracked"
             result = _run(
                 stdin=(
+                    "/wizard\n"
                     "1\n"
                     f"{project}\n"
                     "Untracked Wizard\n"
@@ -178,6 +183,7 @@ class WorkflowCreateTests(unittest.TestCase):
                     "y\n"
                     "n\n"
                     "y\n"
+                    "/quit\n"
                 )
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -440,7 +446,7 @@ class WorkflowUnityTests(unittest.TestCase):
                 "--json",
             )
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-            self.assertIn("workflow.py create", json.loads(result.stdout)["error"])
+            self.assertIn("workflow-cli.py create", json.loads(result.stdout)["error"])
 
     def test_wizard_create_empty_unity_prompts_for_protected_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -449,6 +455,7 @@ class WorkflowUnityTests(unittest.TestCase):
             self._make_unity(project, include_test_framework=False)
             result = _run(
                 stdin=(
+                    "/wizard\n"
                     "1\n"
                     f"{project}\n"
                     "Unity Wizard\n"
@@ -457,6 +464,7 @@ class WorkflowUnityTests(unittest.TestCase):
                     "y\n"
                     "y\n"
                     "y\n"
+                    "/quit\n"
                 )
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -552,88 +560,7 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
             doctor = _run("doctor", str(project), "--json")
             self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
 
-    def test_wizard_can_disable_git_track_workflow(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            project = Path(temp) / "wizard-untracked"
-            result = _run(
-                stdin=(
-                    "1\n"
-                    f"{project}\n"
-                    "Untracked Wizard\n"
-                    "1\n"
-                    "y\n"
-                    "n\n"
-                    "y\n"
-                )
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
-            self.assertIn("core:git-ignore-workflow", gitignore)
-            self.assertIn("/AI_Context/", gitignore)
-            self.assertIn(
-                "git_track_workflow = false",
-                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
-                    encoding="utf-8"
-                ),
-            )
-
-    def test_no_git_track_workflow_ignores_ai_files_and_can_toggle_back(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            project = Path(temp) / "untracked"
-            created = _run(
-                "create",
-                str(project),
-                "--layers",
-                "core,generic",
-                "--no-git-track-workflow",
-                "--git-init",
-                "--yes",
-                "--json",
-            )
-            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
-            payload = json.loads(created.stdout)
-            self.assertFalse(payload["git_track_workflow"])
-
-            git_status = subprocess.run(
-                ["git", "-C", str(project), "status", "--porcelain"],
-                text=True,
-                encoding="utf-8",
-                capture_output=True,
-                check=True,
-            )
-            tracked_candidates = {
-                line[3:].strip()
-                for line in git_status.stdout.splitlines()
-                if line.strip()
-            }
-            self.assertEqual(tracked_candidates, {".gitignore", "README.md"})
-
-            sync_check = _run("sync", str(project), "--check", "--json")
-            self.assertEqual(sync_check.returncode, 0, sync_check.stdout + sync_check.stderr)
-            self.assertFalse(json.loads(sync_check.stdout)["git_track_workflow"])
-            self.assertEqual(json.loads(sync_check.stdout)["changes"], [])
-
-            toggled = _run(
-                "attach",
-                str(project),
-                "--git-track-workflow",
-                "--allow-dirty",
-                "--yes",
-                "--json",
-            )
-            self.assertEqual(toggled.returncode, 0, toggled.stdout + toggled.stderr)
-            self.assertTrue(json.loads(toggled.stdout)["git_track_workflow"])
-            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
-            self.assertNotIn("core:git-ignore-workflow", gitignore)
-            self.assertNotIn("/AGENTS.md", gitignore)
-            self.assertNotIn(
-                "git_track_workflow",
-                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
-                    encoding="utf-8"
-                ),
-            )
-
-            (project / "scripts" / "stage_context.py").write_text(
+            (project / "scripts" / "workflow_kit" / "stage_context.py").write_text(
                 "# tampered\n", encoding="utf-8"
             )
             status = _run("status", str(project), "--json")
@@ -959,87 +886,6 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
             doctor = _run("doctor", str(project), "--json")
             self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
 
-    def test_wizard_can_disable_git_track_workflow(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            project = Path(temp) / "wizard-untracked"
-            result = _run(
-                stdin=(
-                    "1\n"
-                    f"{project}\n"
-                    "Untracked Wizard\n"
-                    "1\n"
-                    "y\n"
-                    "n\n"
-                    "y\n"
-                )
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
-            self.assertIn("core:git-ignore-workflow", gitignore)
-            self.assertIn("/AI_Context/", gitignore)
-            self.assertIn(
-                "git_track_workflow = false",
-                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
-                    encoding="utf-8"
-                ),
-            )
-
-    def test_no_git_track_workflow_ignores_ai_files_and_can_toggle_back(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            project = Path(temp) / "untracked"
-            created = _run(
-                "create",
-                str(project),
-                "--layers",
-                "core,generic",
-                "--no-git-track-workflow",
-                "--git-init",
-                "--yes",
-                "--json",
-            )
-            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
-            payload = json.loads(created.stdout)
-            self.assertFalse(payload["git_track_workflow"])
-
-            git_status = subprocess.run(
-                ["git", "-C", str(project), "status", "--porcelain"],
-                text=True,
-                encoding="utf-8",
-                capture_output=True,
-                check=True,
-            )
-            tracked_candidates = {
-                line[3:].strip()
-                for line in git_status.stdout.splitlines()
-                if line.strip()
-            }
-            self.assertEqual(tracked_candidates, {".gitignore", "README.md"})
-
-            sync_check = _run("sync", str(project), "--check", "--json")
-            self.assertEqual(sync_check.returncode, 0, sync_check.stdout + sync_check.stderr)
-            self.assertFalse(json.loads(sync_check.stdout)["git_track_workflow"])
-            self.assertEqual(json.loads(sync_check.stdout)["changes"], [])
-
-            toggled = _run(
-                "attach",
-                str(project),
-                "--git-track-workflow",
-                "--allow-dirty",
-                "--yes",
-                "--json",
-            )
-            self.assertEqual(toggled.returncode, 0, toggled.stdout + toggled.stderr)
-            self.assertTrue(json.loads(toggled.stdout)["git_track_workflow"])
-            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
-            self.assertNotIn("core:git-ignore-workflow", gitignore)
-            self.assertNotIn("/AGENTS.md", gitignore)
-            self.assertNotIn(
-                "git_track_workflow",
-                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
-                    encoding="utf-8"
-                ),
-            )
-
             (profile / "files" / "clean.txt").write_text("clean v2\n", encoding="utf-8")
             (profile / "files" / "custom.txt").write_text("custom v2\n", encoding="utf-8")
 
@@ -1224,7 +1070,7 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
             (profile / "files" / "team.txt").write_text("v2\n", encoding="utf-8")
 
             missing_from = subprocess.run(
-                [sys.executable, str(project / "scripts" / "workflow.py"), "sync", str(project), "--check", "--json"],
+                [sys.executable, str(project / "scripts" / "workflow-cli.py"), "sync", str(project), "--check", "--json"],
                 cwd=project,
                 text=True,
                 encoding="utf-8",
@@ -1236,7 +1082,7 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
             delegated = subprocess.run(
                 [
                     sys.executable,
-                    str(project / "scripts" / "workflow.py"),
+                    str(project / "scripts" / "workflow-cli.py"),
                     "sync",
                     str(project),
                     "--from",
@@ -1274,6 +1120,132 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
 
             status = _run("status", str(project), "--json")
             self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+            doctor = _run("doctor", str(project), "--json")
+            self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+
+
+class WorkflowReplTests(unittest.TestCase):
+    def test_repl_help_project_stage_validate_and_error_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "repl-proj"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--name",
+                "Repl Demo",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            task = project / "AI_Context" / "TASKS" / "GD-2026-0001"
+            task.mkdir(parents=True)
+
+            repl_out = _run(
+                stdin=(
+                    "/help\n"
+                    f"/project {project}\n"
+                    "/status\n"
+                    "/doctor\n"
+                    "/stage AI_Context/TASKS/GD-2026-0001\n"
+                    "/validate --list --for planner\n"
+                    "/statu\n"
+                    "/status --unknown-flag\n"
+                    "/quit\n"
+                )
+            )
+            self.assertEqual(repl_out.returncode, 0, repl_out.stdout + repl_out.stderr)
+            self.assertIn("装配与同步", repl_out.stdout)
+            self.assertIn("任务与门禁", repl_out.stdout)
+            self.assertIn("Repl Demo", repl_out.stdout)
+            self.assertIn("doctor OK", repl_out.stdout)
+            self.assertTrue((task / "FEED_DROP" / "L1__PROJECT_OVERVIEW.md").is_file())
+            self.assertIn("TASK_BRIEF.md", repl_out.stdout)
+            self.assertIn("相近：/status", repl_out.stdout)
+
+    def test_completion_candidates_for_commands_flags_layers_and_paths(self) -> None:
+        scripts_dir = str(_ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from workflow_kit.repl import completion_candidates
+
+        root_cmds = [text for text, _, _ in completion_candidates("/")]
+        self.assertIn("/help", root_cmds)
+        self.assertIn("/stage", root_cmds)
+        self.assertIn("/validate", root_cmds)
+
+        prefix_cmds = [text for text, _, _ in completion_candidates("/sta")]
+        self.assertEqual(prefix_cmds, ["/stage", "/status"])
+
+        create_flags = [text for text, _, _ in completion_candidates("/create --no-")]
+        self.assertIn("--no-git-track-workflow", create_flags)
+
+        layer_vals = [text for text, _, _ in completion_candidates("/create --layers core,py")]
+        self.assertEqual(layer_vals, ["python", "python-starter"])
+
+        val_modes = [text for text, _, _ in completion_candidates("/validate --for w")]
+        self.assertEqual(val_modes, ["worker", "watchdog"])
+
+        with tempfile.TemporaryDirectory() as temp:
+            proj = Path(temp)
+            (proj / "AI_Context" / "TASKS" / "GD-2026-0042").mkdir(parents=True)
+            task_paths = [
+                text for text, _, _ in completion_candidates("/stage ", base_dir=proj)
+            ]
+            self.assertIn("AI_Context/TASKS/GD-2026-0042/", task_paths)
+
+    def test_sync_upgrades_legacy_v40_scripts_to_workflow_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "legacy-scripts"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+
+            # Simulate an older v4.0 assembly with workflow.py/stage_context.py/validate_handover.py.
+            import hashlib
+            legacy_files = [
+                "scripts/workflow.py",
+                "scripts/stage_context.py",
+                "scripts/validate_handover.py",
+            ]
+            extra_blocks: list[str] = []
+            for rel in legacy_files:
+                payload = f"# legacy {rel}\n".encode("utf-8")
+                path = project / rel
+                path.write_bytes(payload)
+                digest = hashlib.sha256(payload).hexdigest()
+                extra_blocks.extend(
+                    [
+                        "[[managed_files]]",
+                        f'path = "{rel}"',
+                        'ownership = "KIT_OWNED"',
+                        f'sha256 = "sha256:{digest}"',
+                        'layers = ["core"]',
+                        "",
+                    ]
+                )
+            lock_path = project / "AI_Context" / "WORKFLOW_LOCK.toml"
+            raw_lock = lock_path.read_text(encoding="utf-8")
+            head, sep, tail = raw_lock.partition("[[seeded_files]]")
+            lock_path.write_text(
+                head + "\n".join(extra_blocks) + (sep + tail if sep else ""),
+                encoding="utf-8",
+            )
+
+            synced = _run("sync", str(project), "--apply", "--json")
+            self.assertEqual(synced.returncode, 0, synced.stdout + synced.stderr)
+            payload = json.loads(synced.stdout)
+            for rel in legacy_files:
+                self.assertIn(rel, payload["removals"])
+                self.assertFalse((project / rel).exists())
+            self.assertTrue((project / "scripts" / "workflow-cli.py").is_file())
             doctor = _run("doctor", str(project), "--json")
             self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
 

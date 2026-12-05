@@ -68,7 +68,7 @@ Assets/Tests/Editor/              GAMEDEV.Tests.Editor
 先运行离线装配检查：
 
 ```bash
-python scripts/workflow.py doctor .
+python scripts/workflow-cli.py doctor .
 ```
 
 Unity 菜单审计与 Test Runner 默认是 `UNITY_GUI_REQUIRED`。任何 headless 审计命令都必须先引用项目 `AI_Context/BUILD_AND_TEST.md` 中已登记的入口，不得复用未安装的旧 `RunBatchAudit`。

@@ -12,7 +12,7 @@
 | `src/app/interfaces/cli.py` | CLI 组合根与命令 | `main(argv)`、`build_service()` | 退出码：0 成功 / 1 领域错误 |
 | `tests/unit/` | 领域与应用层快测 | — | 无 I/O |
 | `tests/integration/` | CLI 端到端测试 | — | 真实组合根装配 |
-| `scripts/validate_handover.py` | 交接包校验器 | CLI | 与套件同源副本 |
+| `scripts/workflow-cli.py` | 装配、上下文打包与交接门禁统一 CLI | CLI | 与套件同源副本 |
 
 ## 漂移记录
 

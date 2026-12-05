@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Agent Workflow Kit v4.0 project create/attach/status entry point."""
+"""Agent Workflow Kit v4.0 unified CLI entry point."""
 
 from __future__ import annotations
 
@@ -12,7 +12,11 @@ if str(_SCRIPTS_DIR) not in sys.path:
 for _stream in (sys.stdout, sys.stderr):
     reconfigure = getattr(_stream, "reconfigure", None)
     if reconfigure is not None:
-        reconfigure(encoding="utf-8")
+        reconfigure(encoding="utf-8", errors="replace")
+try:
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
 
 from workflow_kit.cli import main  # noqa: E402
 

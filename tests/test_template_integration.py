@@ -219,7 +219,7 @@ class TemplateIntegrationTests(unittest.TestCase):
             create = _run(
                 [
                     sys.executable,
-                    str(_ROOT / "scripts" / "workflow.py"),
+                    str(_ROOT / "scripts" / "workflow-cli.py"),
                     "create",
                     str(project),
                     "--layers",
@@ -246,7 +246,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             stage = _run(
                 [
                     sys.executable,
-                    "scripts/stage_context.py",
+                    "scripts/workflow-cli.py",
+                    "stage",
                     str(task),
                     "--files",
                     "src/app/domain/models.py",
@@ -266,7 +267,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             planner = _run(
                 [
                     sys.executable,
-                    "scripts/validate_handover.py",
+                    "scripts/workflow-cli.py",
+                    "validate",
                     str(task),
                     "--for",
                     "planner",
@@ -280,7 +282,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             worker = _run(
                 [
                     sys.executable,
-                    "scripts/validate_handover.py",
+                    "scripts/workflow-cli.py",
+                    "validate",
                     str(task),
                     "--for",
                     "worker",
@@ -293,7 +296,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             watchdog = _run(
                 [
                     sys.executable,
-                    "scripts/validate_handover.py",
+                    "scripts/workflow-cli.py",
+                    "validate",
                     str(task),
                     "--for",
                     "watchdog",
@@ -306,7 +310,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             archive = _run(
                 [
                     sys.executable,
-                    "scripts/validate_handover.py",
+                    "scripts/workflow-cli.py",
+                    "validate",
                     str(task),
                     "--for",
                     "archive",
@@ -336,7 +341,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             l0_archive = _run(
                 [
                     sys.executable,
-                    "scripts/validate_handover.py",
+                    "scripts/workflow-cli.py",
+                    "validate",
                     str(l0_task),
                     "--l0",
                     "--for",
@@ -361,7 +367,7 @@ class TemplateIntegrationTests(unittest.TestCase):
             create = _run(
                 [
                     sys.executable,
-                    str(_ROOT / "scripts" / "workflow.py"),
+                    str(_ROOT / "scripts" / "workflow-cli.py"),
                     "create",
                     str(project),
                     "--layers",
@@ -389,7 +395,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             stage = _run(
                 [
                     sys.executable,
-                    "scripts/stage_context.py",
+                    "scripts/workflow-cli.py",
+                    "stage",
                     str(task),
                     "--files",
                     "Assets/Scripts/Core/GameClock.cs",
@@ -407,7 +414,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             planner = _run(
                 [
                     sys.executable,
-                    "scripts/validate_handover.py",
+                    "scripts/workflow-cli.py",
+                    "validate",
                     str(task),
                     "--for",
                     "planner",
@@ -425,7 +433,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             worker = _run(
                 [
                     sys.executable,
-                    "scripts/validate_handover.py",
+                    "scripts/workflow-cli.py",
+                    "validate",
                     str(task),
                     "--for",
                     "worker",
@@ -438,7 +447,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             watchdog = _run(
                 [
                     sys.executable,
-                    "scripts/validate_handover.py",
+                    "scripts/workflow-cli.py",
+                    "validate",
                     str(task),
                     "--for",
                     "watchdog",
@@ -451,7 +461,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             archive = _run(
                 [
                     sys.executable,
-                    "scripts/validate_handover.py",
+                    "scripts/workflow-cli.py",
+                    "validate",
                     str(task),
                     "--for",
                     "archive",

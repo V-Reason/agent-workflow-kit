@@ -1,4 +1,4 @@
-"""Command-line and interactive wizard for Agent Workflow Kit v4.0."""
+"""Unified CLI and minimal wizard dispatcher for Agent Workflow Kit v4.0."""
 
 from __future__ import annotations
 
@@ -13,15 +13,31 @@ from pathlib import Path
 from typing import Any
 
 from . import KIT_VERSION, PROFILE_SCHEMA_VERSION, WORKFLOW_VERSION
-from .assembly import AssemblyResult, assemble_project, write_conflict_report
+from .assembly import assemble_project, write_conflict_report
 from .errors import DoctorError, UsageError, WorkflowError
 from .lockfile import PROFILE_PATH, read_lock, read_profile
 from .profile import discover_profiles, expand_layers, load_profile
+from .repl import BUILTIN_LAYERS, WorkflowRepl
+from .stage_context import add_stage_arguments, run_stage_args
 from .status import doctor_project, project_status
+from .ui import Palette, resolve_enabled
+from .validate_handover import add_validate_arguments, run_validate_args
+
+
+class _CliParser(argparse.ArgumentParser):
+    """Raise UsageError instead of exiting the process on invalid arguments."""
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise UsageError(message)
 
 
 def _kit_root() -> Path:
     return Path(__file__).resolve().parents[2]
+
+
+def _make_palette() -> Palette:
+    enabled = resolve_enabled("auto", sys.stdout) and resolve_enabled("auto", sys.stderr)
+    return Palette(enabled=enabled)
 
 
 def _split_layers(values: list[str] | None) -> list[str]:
@@ -46,107 +62,92 @@ def _parse_variables(values: list[str] | None) -> dict[str, str]:
     return result
 
 
-def _emit(payload: dict[str, Any], as_json: bool) -> None:
+def _emit(payload: dict[str, Any], as_json: bool, palette: Palette | None = None) -> None:
     if as_json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return
+    pal = palette or Palette(enabled=False)
     if payload.get("profiles"):
-        print("可用 Project Profiles：")
         for profile in payload["profiles"]:
-            required = f"；requires={', '.join(profile['requires'])}" if profile["requires"] else ""
-            print(
-                f"  - {profile['id']}@{profile['version']} "
-                f"{profile['display_name']}{required}"
-            )
+            req = f" ({','.join(profile['requires'])})" if profile["requires"] else ""
+            print(f"  {pal.info(profile['id'])}@{profile['version']:<8} {profile['display_name']}{req}")
         return
     if "counts" in payload:
-        print(f"Workflow {payload['workflow_version']} / {payload['status']}")
-        print(f"项目：{payload['project_name']}")
-        print("装配层：" + ", ".join(payload.get("layer_versions", payload["layers"])))
+        layers_str = ", ".join(payload.get("layer_versions", payload["layers"]))
+        state_fn = pal.ok if payload["status"] == "ok" else pal.warn
+        print(state_fn(f"{payload['project_name']} · {layers_str}"))
         counts = payload["counts"]
         print(
-            "文件状态："
-            f"clean={counts['clean']} modified={counts['modified']} "
-            f"missing={counts['missing']} invalid={counts['invalid']}"
+            pal.meta(
+                f"托管 clean={counts['clean']} modified={counts['modified']} "
+                f"missing={counts['missing']} invalid={counts['invalid']}"
+            )
         )
-        seeded_counts = payload.get("seeded_counts")
-        if seeded_counts and sum(seeded_counts.values()) > 0:
+        seeded = payload.get("seeded_counts")
+        if seeded and sum(seeded.values()) > 0:
             print(
-                "模板基线（SEEDED）："
-                f"clean={seeded_counts['clean']} "
-                f"customized={seeded_counts['customized']} "
-                f"missing={seeded_counts['missing']}"
+                pal.meta(
+                    f"模板 clean={seeded['clean']} customized={seeded['customized']} missing={seeded['missing']}"
+                )
             )
         for item in payload["files"]:
             if item["state"] != "clean":
-                print(f"  - {item['state']}: {item['path']}")
+                print(f"  {item['state']}: {item['path']}")
         return
     if "errors" in payload:
-        print(f"Workflow doctor: {payload['status'].upper()}")
+        status = payload["status"].upper()
+        printer = pal.ok if status == "OK" else (pal.warn if status == "WARN" else pal.err)
+        print(printer(f"doctor {status}"))
         for error in payload["errors"]:
-            print(f"  ERROR: {error}")
+            print("  " + pal.err(error))
         for warning in payload["warnings"]:
-            print(f"  WARN: {warning}")
+            print("  " + pal.warn(warning))
         return
     if payload.get("status") in {"ok", "dry-run", "blocked", "error"}:
-        print(f"Workflow {payload.get('workflow_version', WORKFLOW_VERSION)}")
-        print(f"状态：{payload['status']}")
-        print(f"项目：{payload.get('project_name') or payload.get('project')}")
-        if payload.get("layers"):
-            print(
-                "装配层："
-                + ", ".join(
-                    item.get("label", item.get("id", "")) for item in payload["layers"]
-                )
-            )
+        status = payload["status"]
+        layers_str = ", ".join(
+            item.get("label", item.get("id", "")) for item in payload.get("layers", [])
+        )
+        title = f"{payload.get('project_name') or payload.get('project')} · {status}"
+        if layers_str:
+            title += f" · {layers_str}"
+        printer = pal.ok if status in {"ok", "dry-run"} else pal.err
+        print(printer(title))
         if payload.get("git_track_workflow") is False:
-            print("Git 追踪工作流文件：否（已由 .gitignore 忽略）")
+            print(pal.meta("Git 忽略工作流文件（.gitignore）"))
         additions = payload.get("additions") or []
         updates = payload.get("updates") or []
         removals = payload.get("removals") or []
         if additions or updates or removals:
-            if additions:
-                print("计划/已新增：")
-                for path in additions:
-                    print(f"  + {path}")
-            if updates:
-                print("计划/已更新：")
-                for path in updates:
-                    print(f"  ~ {path}")
-            if removals:
-                print("计划/已安全清理：")
-                for path in removals:
-                    print(f"  - {path}")
-        elif payload.get("changes"):
-            print("计划/已写入：")
-            for path in payload["changes"]:
+            for path in additions:
+                print(f"  + {path}")
+            for path in updates:
+                print(f"  ~ {path}")
+            for path in removals:
                 print(f"  - {path}")
-        elif payload.get("status") in {"ok", "dry-run"} and not payload.get("seeded_updates"):
-            print("已是最新（无需写入）。")
+        elif payload.get("changes"):
+            for path in payload["changes"]:
+                print(f"  ~ {path}")
+        elif status in {"ok", "dry-run"} and not payload.get("seeded_updates"):
+            print(pal.meta("已是最新"))
         if payload.get("skipped"):
-            print(f"已存在并保留：{len(payload['skipped'])} 个文件")
+            print(pal.meta(f"保留 {len(payload['skipped'])} 个已有文件"))
         if payload.get("seeded_updates"):
-            print("可安全更新的 SEEDED 模板（本地未修改，追加 `--update-seeded` 可同步）：")
-            for path in payload["seeded_updates"]:
-                print(f"  * {path}")
+            print(pal.warn("模板可更新（加 --update-seeded）：" + ", ".join(payload["seeded_updates"])))
         if payload.get("seeded_diverged"):
-            print("上游有更新但本地已修改的 SEEDED 模板（已跳过，请人工对照）：")
-            for path in payload["seeded_diverged"]:
-                print(f"  ! {path}")
+            print(pal.meta("模板本地已改跳过：" + ", ".join(payload["seeded_diverged"])))
         if payload.get("diffs"):
-            print("差异预览（--diff）：")
             for diff_text in payload["diffs"].values():
                 print(diff_text, end="" if diff_text.endswith("\n") else "\n")
         if payload.get("seeded_diffs"):
-            print("SEEDED 上游差异预览：")
             for diff_text in payload["seeded_diffs"].values():
                 print(diff_text, end="" if diff_text.endswith("\n") else "\n")
         if payload.get("dry_run"):
-            print("DRY RUN：未写入任何文件")
+            print(pal.meta("DRY RUN 未写入"))
         for conflict in payload.get("conflicts", []):
-            print(f"  CONFLICT: {conflict}")
+            print("  " + pal.err(conflict))
         for item in payload.get("protected", []):
-            print(f"  PROTECTED: {item}")
+            print("  " + pal.warn(f"受保护变更：{item}"))
         return
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
@@ -164,12 +165,16 @@ def _detect_default_attach_layers(
     return layers
 
 
-def _assemble_command(args: argparse.Namespace, mode: str) -> int:
+def _assemble_command(
+    args: argparse.Namespace,
+    mode: str,
+    palette: Palette,
+) -> int:
     if args.json and not args.yes and not args.dry_run:
         raise UsageError("--json 装配输出必须配合 --yes 或 --dry-run")
     add_layers = _split_layers(getattr(args, "add_layers", None))
     if mode == "create" and add_layers:
-        raise UsageError("--add-layers 仅可用于 attach 模式")
+        raise UsageError("--add-layers 仅可用于 attach")
     if add_layers and args.layers:
         raise UsageError("--layers 与 --add-layers 不能同时使用")
 
@@ -185,10 +190,10 @@ def _assemble_command(args: argparse.Namespace, mode: str) -> int:
             )
             if not has_unity:
                 raise UsageError(
-                    "create 的目标必须不存在、为空目录，或已经是 Unity Hub 创建的空项目"
+                    "create 目标必须不存在、为空目录，或已经是 Unity Hub 空项目"
                 )
     if mode == "attach" and not project.is_dir():
-        raise UsageError(f"现有项目目录不存在：{project}")
+        raise UsageError(f"项目目录不存在：{project}")
 
     extra_roots = tuple(Path(path).expanduser().resolve() for path in args.profile_root)
     old_lock = None
@@ -200,7 +205,7 @@ def _assemble_command(args: argparse.Namespace, mode: str) -> int:
     layers = _split_layers(args.layers)
     if add_layers:
         if old_profile is None:
-            raise UsageError("项目尚未装配 v4.0，请直接使用 --layers 执行 attach")
+            raise UsageError("项目尚未装配，请直接用 --layers 执行 attach")
         registry = discover_profiles(_kit_root(), extra_roots)
         requested_new = expand_layers(add_layers, registry)
         create_only_added = [profile.id for profile in requested_new if profile.create_only]
@@ -229,13 +234,10 @@ def _assemble_command(args: argparse.Namespace, mode: str) -> int:
     ):
         if not add_layers and tuple(layers) != tuple(old_profile.layers):
             raise UsageError(
-                "项目已经装配 v4.0，重复 attach 必须保持相同 layers；"
-                "如需增量追加技术层请使用 `--add-layers`"
+                "已装配项目重复 attach 须保持相同 layers；追加层请用 `--add-layers`"
             )
         if args.name and args.name != old_profile.name:
-            raise UsageError(
-                "项目已经装配 v4.0，重复 attach 必须保持相同项目名"
-            )
+            raise UsageError("已装配项目重复 attach 须保持相同项目名")
     if args.install_python_deps and shutil.which("uv") is None:
         raise UsageError("请求了 --install-python-deps，但找不到 uv")
     if args.git_init and shutil.which("git") is None:
@@ -271,15 +273,16 @@ def _assemble_command(args: argparse.Namespace, mode: str) -> int:
         if not args.dry_run:
             report = write_conflict_report(result)
             result.conflicts.append(f"冲突报告：{report}")
-        _emit(result.to_dict(), args.json)
+        _emit(result.to_dict(), args.json, palette)
         return result.exit_code
 
     if not args.yes and not args.dry_run:
-        print("即将执行以下变更：")
-        for path in result.changes:
-            print(f"  - {path}")
-        if input("继续？[y/N] ").strip().lower() not in {"y", "yes"}:
-            print("已取消。")
+        if result.changes:
+            print(palette.meta("待变更："))
+            for path in result.changes:
+                print(f"  - {path}")
+        if input("确认？[y/N] ").strip().lower() not in {"y", "yes"}:
+            print(palette.meta("已取消"))
             return 1
         result = assemble_project(
             kit_root=_kit_root(),
@@ -297,23 +300,20 @@ def _assemble_command(args: argparse.Namespace, mode: str) -> int:
         )
 
     if args.dry_run:
-        _emit(result.to_dict(), args.json)
+        _emit(result.to_dict(), args.json, palette)
         return 0
 
     if result.status != "ok":
-        # assemble_project returns before writing when blocked; reaching here means
-        # a dry-run or an unexpected state.
-        _emit(result.to_dict(), args.json)
+        _emit(result.to_dict(), args.json, palette)
         return result.exit_code
 
-    # assemble_project already applied the planned changes in non-dry-run mode.
     if args.git_init and not (project / ".git").exists():
         _run_checked(["git", "init", "-b", "main"], project)
     if args.install_python_deps and "python" in {item["id"] for item in result.layers}:
         uv = shutil.which("uv")
         assert uv is not None
         _run_checked([uv, "sync"], project)
-    _emit(result.to_dict(), args.json)
+    _emit(result.to_dict(), args.json, palette)
     return 0
 
 
@@ -332,15 +332,15 @@ def _run_checked(command: list[str], cwd: Path) -> None:
         )
 
 
-def _status_command(args: argparse.Namespace) -> int:
+def _status_command(args: argparse.Namespace, palette: Palette) -> int:
     payload = project_status(Path(args.path))
-    _emit(payload, args.json)
+    _emit(payload, args.json, palette)
     return 0 if payload["status"] == "ok" else 1
 
 
-def _doctor_command(args: argparse.Namespace) -> int:
+def _doctor_command(args: argparse.Namespace, palette: Palette) -> int:
     payload = doctor_project(Path(args.path))
-    _emit(payload, args.json)
+    _emit(payload, args.json, palette)
     return 0 if payload["status"] in {"ok", "warn"} else 1
 
 
@@ -353,11 +353,13 @@ def _resolve_kit_root(from_kit: str | None) -> Path:
     local_root = _kit_root().resolve()
     if (local_root / "profiles").is_dir() and (local_root / "skills").is_dir():
         return local_root
-    raise UsageError("当前工作流脚本不在 kit 根目录内，请显式传入 --from <kit-root>")
+    raise UsageError("当前脚本不在 kit 根内，请传入 --from <kit-root>")
 
 
 def _delegate_sync_to_kit(kit_root: Path, project: Path, args: argparse.Namespace) -> int:
-    target_script = (kit_root / "scripts" / "workflow.py").resolve()
+    target_script = (kit_root / "scripts" / "workflow-cli.py").resolve()
+    if not target_script.is_file():
+        target_script = (kit_root / "scripts" / "workflow.py").resolve()
     command = [
         sys.executable,
         str(target_script),
@@ -397,12 +399,15 @@ def _delegate_sync_to_kit(kit_root: Path, project: Path, args: argparse.Namespac
     return completed.returncode
 
 
-def _sync_command(args: argparse.Namespace) -> int:
+def _sync_command(args: argparse.Namespace, palette: Palette) -> int:
     project = Path(args.path).expanduser().resolve()
     kit_root = _resolve_kit_root(args.from_kit)
+    delegated_target = kit_root / "scripts" / "workflow-cli.py"
+    if not delegated_target.is_file():
+        delegated_target = kit_root / "scripts" / "workflow.py"
     if (
         kit_root != _kit_root().resolve()
-        and (kit_root / "scripts" / "workflow.py").is_file()
+        and delegated_target.is_file()
         and os.environ.get("AWK_SYNC_DELEGATED") != "1"
     ):
         return _delegate_sync_to_kit(kit_root, project, args)
@@ -430,23 +435,18 @@ def _sync_command(args: argparse.Namespace) -> int:
         if not args.check:
             report = write_conflict_report(result)
             result.conflicts.append(f"冲突报告：{report}")
-        _emit(result.to_dict(), args.json)
+        _emit(result.to_dict(), args.json, palette)
         return result.exit_code
-    _emit(result.to_dict(), args.json)
+    _emit(result.to_dict(), args.json, palette)
     return 0
 
 
-def _profile_command(args: argparse.Namespace) -> int:
+def _profile_command(args: argparse.Namespace, palette: Palette) -> int:
     if args.profile_action == "list":
         extra_roots = tuple(Path(path).expanduser().resolve() for path in args.profile_root)
         if not (_kit_root() / "profiles").is_dir() and not extra_roots:
-            raise UsageError(
-                "当前目录不含内置 profiles/；请从套件仓库运行，或传入 --profile-root <dir>"
-            )
-        registry = discover_profiles(
-            _kit_root(),
-            extra_roots,
-        )
+            raise UsageError("当前不含内置 profiles/；请在套件仓库运行或加 --profile-root")
+        registry = discover_profiles(_kit_root(), extra_roots)
         payload = {
             "status": "ok",
             "profiles": [
@@ -461,11 +461,11 @@ def _profile_command(args: argparse.Namespace) -> int:
                 for profile in sorted(registry.profiles.values(), key=lambda item: item.id)
             ],
         }
-        _emit(payload, args.json)
+        _emit(payload, args.json, palette)
         return 0
     if args.profile_action == "validate":
         if not args.path:
-            raise UsageError("profile validate 需要 profile 目录")
+            raise UsageError("profile validate 需要目录")
         profile = load_profile(Path(args.path) / "profile.toml")
         _emit(
             {
@@ -476,6 +476,7 @@ def _profile_command(args: argparse.Namespace) -> int:
                 "source_hash": profile.source_hash,
             },
             args.json,
+            palette,
         )
         return 0
     if args.profile_action == "init":
@@ -495,7 +496,7 @@ def _profile_command(args: argparse.Namespace) -> int:
             f'id = "{args.id}"\n'
             'version = "1.0.0"\n'
             f'display_name = "{args.id}"\n'
-            'description = "团队自定义声明式 profile"\n'
+            'description = "自定义声明式 profile"\n'
             "requires = []\n"
             "conflicts = []\n"
             "required_paths = []\n"
@@ -514,266 +515,272 @@ def _profile_command(args: argparse.Namespace) -> int:
         _emit(
             {"status": "ok", "project": str(destination), "profile_id": args.id},
             args.json,
+            palette,
         )
         return 0
     raise UsageError(f"未知 profile 子命令：{args.profile_action}")
 
 
-def _wizard() -> int:
-    print(f"Agent Workflow Kit {WORKFLOW_VERSION} 装配向导")
-    action = input("1. 创建新项目  2. 装配现有项目 [1]: ").strip() or "1"
-    path = input("项目路径：").strip()
-    if not path:
-        raise UsageError("项目路径不能为空")
-    project_path = Path(path).expanduser().resolve()
-    if action == "2":
-        argv = ["attach", path]
-        default_track = True
-        if (project_path / PROFILE_PATH).is_file():
-            existing_profile = read_profile(project_path)
-            default_track = existing_profile.git_track_workflow
-            print(f"检测到已装配层：{', '.join(existing_profile.layers)}")
-            added = input("如需追加非 starter layer（逗号分隔，回车跳过）：").strip()
-            if added:
-                argv.extend(["--add-layers", added])
-        elif project_path.is_dir():
-            detected = _detect_default_attach_layers(project_path, ())
-            chosen = input(
-                f"检测到推荐装配层 [{','.join(detected)}]（回车确认，或输入逗号分隔 layers）："
-            ).strip()
-            if chosen:
-                argv.extend(["--layers", chosen])
-        track_hint = "[Y/n]" if default_track else "[y/N]"
-        track_answer = input(f"让 AI 工作流相关文件被 Git 追踪？{track_hint} ").strip().lower()
-        track_enabled = (
-            default_track if not track_answer else track_answer in {"y", "yes"}
-        )
-        argv.append(
-            "--git-track-workflow" if track_enabled else "--no-git-track-workflow"
-        )
-        if input("若 Git 工作区已有未提交修改，是否允许继续？[y/N] ").strip().lower() in {
-            "y",
-            "yes",
-        }:
-            argv.append("--allow-dirty")
-        if input("是否允许明确的受保护配置差异？[y/N] ").strip().lower() in {
-            "y",
-            "yes",
-        }:
-            argv.append("--accept-protected")
-        return _assemble_command(_build_parser().parse_args(argv), "attach")
-    name = input(f"项目名称 [{project_path.name}]：").strip() or project_path.name
-    kind = input("1. 通用  2. Python starter  3. Unity 空项目 [1]: ").strip() or "1"
-    layers = {
-        "1": "core,generic",
-        "2": "core,generic,python,python-starter",
-        "3": "core,generic,unity2d,unity2d-starter",
-    }.get(kind)
-    if layers is None:
-        raise UsageError("未知项目类型")
-    argv = ["create", path, "--layers", layers, "--name", name]
-    if input("允许 Git 初始化？[y/N] ").strip().lower() in {"y", "yes"}:
-        argv.append("--git-init")
-    if kind == "2" and input("安装 Python 开发依赖？[y/N] ").strip().lower() in {
-        "y",
-        "yes",
-    }:
-        argv.append("--install-python-deps")
-    track_answer = input("让 AI 工作流相关文件被 Git 追踪？[Y/n] ").strip().lower()
-    git_track_workflow = track_answer not in {"n", "no"}
-    if not git_track_workflow:
-        argv.append("--no-git-track-workflow")
-    if kind == "3":
-        preview = assemble_project(
-            kit_root=_kit_root(),
-            project_root=project_path,
-            layer_ids=_split_layers([layers]),
-            name=name,
-            variables={},
-            mode="create",
-            dry_run=True,
-            accept_protected=False,
-            git_track_workflow=git_track_workflow,
-        )
-        if preview.protected and not preview.conflicts:
-            print("检测到受保护配置需要追加缺失项：")
-            for item in preview.protected:
-                print(f"  - {item}")
-            if input("是否允许更新以上受保护配置？[y/N] ").strip().lower() in {
-                "y",
-                "yes",
-            }:
+def run_wizard(
+    palette: Palette,
+    *,
+    default_project: Path | None = None,
+    preset_mode: str | None = None,
+) -> int:
+    """Minimal interactive setup wizard used by /wizard and bare /create or /attach."""
+    try:
+        if preset_mode in {"create", "attach"}:
+            action = "1" if preset_mode == "create" else "2"
+        else:
+            action = input("1. 新建  2. 装配现有 [1]：").strip() or "1"
+
+        default_hint = f" [{default_project}]" if default_project is not None else ""
+        path = input(f"路径{default_hint}：").strip()
+        if not path and default_project is not None:
+            path = str(default_project)
+        if not path:
+            raise UsageError("路径不能为空")
+        project_path = Path(path).expanduser().resolve()
+
+        if action == "2":
+            argv = ["attach", path]
+            default_track = True
+            if (project_path / PROFILE_PATH).is_file():
+                existing_profile = read_profile(project_path)
+                default_track = existing_profile.git_track_workflow
+                print(palette.meta(f"已装层：{', '.join(existing_profile.layers)}"))
+                added = input("追加非 starter 层（逗号分隔，回车跳过）：").strip()
+                if added:
+                    argv.extend(["--add-layers", added])
+            elif project_path.is_dir():
+                detected = _detect_default_attach_layers(project_path, ())
+                chosen = input(f"装配层 [{','.join(detected)}]：").strip()
+                if chosen:
+                    argv.extend(["--layers", chosen])
+            track_hint = "[Y/n]" if default_track else "[y/N]"
+            track_ans = input(f"Git 追踪工作流文件 {track_hint}：").strip().lower()
+            track_enabled = default_track if not track_ans else track_ans in {"y", "yes"}
+            argv.append("--git-track-workflow" if track_enabled else "--no-git-track-workflow")
+            if input("允许脏工作区 [y/N]：").strip().lower() in {"y", "yes"}:
+                argv.append("--allow-dirty")
+            if input("允许受保护配置变更 [y/N]：").strip().lower() in {"y", "yes"}:
                 argv.append("--accept-protected")
-    return _assemble_command(_build_parser().parse_args(argv), "create")
+            return dispatch_args(argv, in_repl=True, palette=palette)
+
+        name = input(f"名称 [{project_path.name}]：").strip() or project_path.name
+        kind = input("类型 1.通用 2.Python 3.Unity [1]：").strip() or "1"
+        layers = {
+            "1": "core,generic",
+            "2": "core,generic,python,python-starter",
+            "3": "core,generic,unity2d,unity2d-starter",
+        }.get(kind)
+        if layers is None:
+            raise UsageError("未知类型")
+        argv = ["create", path, "--layers", layers, "--name", name]
+        if input("Git 初始化 [y/N]：").strip().lower() in {"y", "yes"}:
+            argv.append("--git-init")
+        if kind == "2" and input("uv sync 安装依赖 [y/N]：").strip().lower() in {"y", "yes"}:
+            argv.append("--install-python-deps")
+        track_ans = input("Git 追踪工作流文件 [Y/n]：").strip().lower()
+        git_track = track_ans not in {"n", "no"}
+        if not git_track:
+            argv.append("--no-git-track-workflow")
+        if kind == "3":
+            preview = assemble_project(
+                kit_root=_kit_root(),
+                project_root=project_path,
+                layer_ids=_split_layers([layers]),
+                name=name,
+                variables={},
+                mode="create",
+                dry_run=True,
+                accept_protected=False,
+                git_track_workflow=git_track,
+            )
+            if preview.protected and not preview.conflicts:
+                for item in preview.protected:
+                    print("  " + palette.warn(f"受保护变更：{item}"))
+                if input("允许更新受保护配置 [y/N]：").strip().lower() in {"y", "yes"}:
+                    argv.append("--accept-protected")
+        return dispatch_args(argv, in_repl=True, palette=palette)
+    except WorkflowError as exc:
+        print(palette.err(str(exc)), file=sys.stderr)
+        return exc.exit_code
 
 
 def _add_assembly_options(parser: argparse.ArgumentParser, *, allow_add_layers: bool = False) -> None:
     parser.add_argument("path")
-    parser.add_argument("--layers", action="append", help="逗号分隔或重复传入的 layer")
+    parser.add_argument("--layers", action="append", help="指定装配层")
     if allow_add_layers:
-        parser.add_argument(
-            "--add-layers",
-            action="append",
-            help="在已装配项目上增量追加非 starter layer（逗号分隔或重复传入）",
-        )
-    parser.add_argument("--name")
+        parser.add_argument("--add-layers", action="append", help="追加非 starter 层")
+    parser.add_argument("--name", help="项目名称")
     parser.add_argument("--variable", action="append", help="模板变量 key=value")
-    parser.add_argument("--profile-root", action="append", default=[])
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--yes", action="store_true")
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--allow-dirty", action="store_true")
-    parser.add_argument("--accept-protected", action="store_true")
-    parser.add_argument("--git-init", action="store_true")
-    parser.add_argument("--install-python-deps", action="store_true")
+    parser.add_argument("--profile-root", action="append", default=[], help="外部 profile 目录")
+    parser.add_argument("--dry-run", action="store_true", help="仅预览")
+    parser.add_argument("--yes", action="store_true", help="跳过确认")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
+    parser.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
+    parser.add_argument("--accept-protected", action="store_true", help="允许受保护变更")
+    parser.add_argument("--git-init", action="store_true", help="初始化 Git")
+    parser.add_argument("--install-python-deps", action="store_true", help="运行 uv sync")
     parser.add_argument(
         "--git-track-workflow",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="是否让 AI 工作流相关文件被 Git 追踪（默认追踪；--no-git-track-workflow 则写入 .gitignore 忽略）",
+        help="Git 追踪工作流文件（默认开启；--no-git-track-workflow 忽略）",
     )
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="workflow.py",
-        description=f"Agent Workflow Kit {WORKFLOW_VERSION} 创建、装配与自检工具",
+    parser = _CliParser(
+        prog="workflow-cli.py",
+        description=f"Agent Workflow Kit {WORKFLOW_VERSION}",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {KIT_VERSION}")
     subparsers = parser.add_subparsers(dest="command")
 
-    create = subparsers.add_parser("create", help="创建新项目或空 Unity 项目")
+    create = subparsers.add_parser("create", help="新建项目或空 Unity 工程")
     _add_assembly_options(create, allow_add_layers=False)
 
-    attach = subparsers.add_parser("attach", help="装配现有项目")
+    attach = subparsers.add_parser("attach", help="装配现有项目或追加层")
     _add_assembly_options(attach, allow_add_layers=True)
 
-    status = subparsers.add_parser("status", help="读取 workflow 状态")
+    status = subparsers.add_parser("status", help="查看托管状态")
     status.add_argument("path")
-    status.add_argument("--json", action="store_true")
+    status.add_argument("--json", action="store_true", help="输出 JSON")
 
-    doctor = subparsers.add_parser("doctor", help="离线完整性检查")
+    doctor = subparsers.add_parser("doctor", help="离线完整性自检")
     doctor.add_argument("path")
-    doctor.add_argument("--json", action="store_true")
+    doctor.add_argument("--json", action="store_true", help="输出 JSON")
 
-    sync = subparsers.add_parser("sync", help="检查或应用 kit 托管更新")
+    sync = subparsers.add_parser("sync", help="检查或同步套件更新")
     sync.add_argument("path")
-    sync.add_argument("--from", dest="from_kit", required=False)
+    sync.add_argument("--from", dest="from_kit", required=False, help="kit 根目录")
     action = sync.add_mutually_exclusive_group()
-    action.add_argument("--check", action="store_true")
-    action.add_argument("--apply", action="store_true")
-    sync.add_argument("--profile-root", action="append", default=[])
-    sync.add_argument("--allow-dirty", action="store_true")
-    sync.add_argument("--accept-protected", action="store_true")
-    sync.add_argument("--update-seeded", action="store_true")
-    sync.add_argument("--diff", action="store_true")
-    sync.add_argument("--json", action="store_true")
+    action.add_argument("--check", action="store_true", help="仅检查")
+    action.add_argument("--apply", action="store_true", help="应用更新")
+    sync.add_argument("--profile-root", action="append", default=[], help="外部 profile 目录")
+    sync.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
+    sync.add_argument("--accept-protected", action="store_true", help="允许受保护变更")
+    sync.add_argument("--update-seeded", action="store_true", help="更新未修改 SEEDED 模板")
+    sync.add_argument("--diff", action="store_true", help="预览文本差异")
+    sync.add_argument("--json", action="store_true", help="输出 JSON")
 
     profile = subparsers.add_parser("profile", help="管理声明式 profile")
     profile_sub = profile.add_subparsers(dest="profile_action", required=True)
-    profile_list = profile_sub.add_parser("list")
+    profile_list = profile_sub.add_parser("list", help="列出可用 profile")
     profile_list.add_argument("--profile-root", action="append", default=[])
     profile_list.add_argument("--json", action="store_true")
-    profile_validate = profile_sub.add_parser("validate")
+    profile_validate = profile_sub.add_parser("validate", help="校验 profile 目录")
     profile_validate.add_argument("path")
     profile_validate.add_argument("--json", action="store_true")
-    profile_init = profile_sub.add_parser("init")
+    profile_init = profile_sub.add_parser("init", help="初始化自定义 profile")
     profile_init.add_argument("path")
     profile_init.add_argument("--id", required=True)
     profile_init.add_argument("--json", action="store_true")
+
+    stage_parser = subparsers.add_parser("stage", help="生成 FEED_DROP 与补料轮")
+    add_stage_arguments(stage_parser)
+
+    validate_parser = subparsers.add_parser("validate", help="校验交接包与 Diff 边界")
+    add_validate_arguments(validate_parser)
     return parser
+
+
+def _emit_error(
+    exc: WorkflowError,
+    argv: list[str],
+    palette: Palette,
+) -> int:
+    as_json = "--json" in argv
+    if as_json:
+        if isinstance(exc, DoctorError):
+            _emit({"status": "fail", "error": str(exc), "errors": [str(exc)]}, True, palette)
+        else:
+            _emit(
+                {"status": "error", "error": str(exc), "exit_code": exc.exit_code},
+                True,
+                palette,
+            )
+    else:
+        print(palette.err(str(exc)), file=sys.stderr)
+    return exc.exit_code
+
+
+def dispatch_args(
+    argv: list[str],
+    in_repl: bool = False,
+    palette: Palette | None = None,
+) -> int:
+    """Parse and run one CLI subcommand; safe to call repeatedly from REPL."""
+    pal = palette or _make_palette()
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 0
+        if not in_repl:
+            raise
+        return code
+    except WorkflowError as exc:
+        return _emit_error(exc, argv, pal)
+
+    try:
+        if args.command in {"create", "attach"}:
+            return _assemble_command(args, args.command, pal)
+        if args.command == "status":
+            return _status_command(args, pal)
+        if args.command == "doctor":
+            return _doctor_command(args, pal)
+        if args.command == "sync":
+            if not args.apply and not args.check:
+                args.check = True
+            return _sync_command(args, pal)
+        if args.command == "profile":
+            return _profile_command(args, pal)
+        if args.command == "stage":
+            return run_stage_args(args)
+        if args.command == "validate":
+            return run_validate_args(args, error_fn=parser.error)
+    except DoctorError as exc:
+        return _emit_error(exc, argv, pal)
+    except WorkflowError as exc:
+        return _emit_error(exc, argv, pal)
+
+    parser.print_help()
+    return 2
+
+
+def _available_layers_meta() -> tuple[tuple[str, str], ...]:
+    root = _kit_root()
+    if not (root / "profiles").is_dir():
+        return ()
+    try:
+        registry = discover_profiles(root)
+        return tuple(
+            (p.id, p.description or p.display_name)
+            for p in sorted(registry.profiles.values(), key=lambda item: item.id)
+        )
+    except WorkflowError:
+        return ()
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    palette = _make_palette()
     if not argv:
-        try:
-            return _wizard()
-        except (EOFError, KeyboardInterrupt):
-            print("\n已取消。", file=sys.stderr)
-            return 1
-        except WorkflowError as exc:
-            print(f"workflow: {exc}", file=sys.stderr)
-            return exc.exit_code
+        layers = _available_layers_meta()
+        repl = WorkflowRepl(
+            kit_root=_kit_root(),
+            palette=palette,
+            dispatch_fn=lambda cmd_argv, in_repl: dispatch_args(
+                cmd_argv, in_repl=in_repl, palette=palette
+            ),
+            wizard_fn=lambda proj, mode: run_wizard(
+                palette, default_project=proj, preset_mode=mode
+            ),
+            available_layers=layers or BUILTIN_LAYERS,
+        )
+        return repl.run()
 
-    parser = _build_parser()
-    args = parser.parse_args(argv)
-    if args.command in {"create", "attach"}:
-        try:
-            return _assemble_command(args, args.command)
-        except WorkflowError as exc:
-            if getattr(args, "json", False):
-                _emit(
-                    {
-                        "status": "error",
-                        "error": str(exc),
-                        "exit_code": exc.exit_code,
-                    },
-                    True,
-                )
-            else:
-                print(f"workflow: {exc}", file=sys.stderr)
-            return exc.exit_code
-    if args.command == "status":
-        try:
-            return _status_command(args)
-        except WorkflowError as exc:
-            if args.json:
-                _emit(
-                    {
-                        "status": "error",
-                        "error": str(exc),
-                        "exit_code": exc.exit_code,
-                    },
-                    True,
-                )
-            else:
-                print(f"workflow status: {exc}", file=sys.stderr)
-            return exc.exit_code
-    if args.command == "doctor":
-        try:
-            return _doctor_command(args)
-        except DoctorError as exc:
-            if args.json:
-                _emit(
-                    {"status": "fail", "error": str(exc), "errors": [str(exc)]}, True
-                )
-            else:
-                print(f"workflow doctor: {exc}", file=sys.stderr)
-            return exc.exit_code
-    if args.command == "sync":
-        if not args.apply and not args.check:
-            args.check = True
-        try:
-            return _sync_command(args)
-        except WorkflowError as exc:
-            if args.json:
-                _emit(
-                    {
-                        "status": "error",
-                        "error": str(exc),
-                        "exit_code": exc.exit_code,
-                    },
-                    True,
-                )
-            else:
-                print(f"workflow: {exc}", file=sys.stderr)
-            return exc.exit_code
-    if args.command == "profile":
-        try:
-            return _profile_command(args)
-        except WorkflowError as exc:
-            if getattr(args, "json", False):
-                _emit(
-                    {
-                        "status": "error",
-                        "error": str(exc),
-                        "exit_code": exc.exit_code,
-                    },
-                    True,
-                )
-            else:
-                print(f"workflow: {exc}", file=sys.stderr)
-            return exc.exit_code
-    parser.print_help()
-    return 2
+    return dispatch_args(argv, in_repl=False, palette=palette)

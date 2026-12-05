@@ -13,11 +13,7 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-
-for _stream in (sys.stdout, sys.stderr):
-    _reconfigure = getattr(_stream, "reconfigure", None)
-    if _reconfigure is not None:
-        _reconfigure(encoding="utf-8")
+from typing import Callable
 
 TASK_DIR_PATTERN = re.compile(r"^GD-\d{4}-\d{4}$")
 WORKFLOW_VERSION = "v4.0"
@@ -2061,10 +2057,8 @@ def list_required(mode: str, l0: bool = False) -> str:
     return "\n".join(lines)
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="agent-workflow-kit v4.0 交接、证据与 Diff 边界校验器"
-    )
+def add_validate_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Register validate subcommand arguments onto parser."""
     parser.add_argument("task_dir", nargs="?", help="任务目录，如 AI_Context/TASKS/GD-2026-0001")
     parser.add_argument(
         "--for",
@@ -2073,29 +2067,47 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="MODE",
         help="planner|worker|watchdog|archive（默认 worker）",
     )
-    parser.add_argument("--l0", action="store_true", help="L0 CEO 快速通道")
-    parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
-    parser.add_argument("--list", action="store_true", help="列出当前模式必查件后退出")
+    parser.add_argument("--l0", action="store_true", help="L0 快速通道")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
+    parser.add_argument("--list", action="store_true", help="列出必查件")
     return parser
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="校验 v4.0 交接包、证据与 Diff 边界"
+    )
+    return add_validate_arguments(parser)
+
+
+def run_validate_args(
+    args: argparse.Namespace,
+    error_fn: Callable[[str], None] | None = None,
+) -> int:
+    """Execute validate command from parsed argparse namespace."""
+    def fail(message: str) -> None:
+        if error_fn is not None:
+            error_fn(message)
+        raise ValueError(message)
+
+    if args.mode not in MODES:
+        hint = LEGACY_MODE_HINTS.get(args.mode)
+        migration = f"；请改用 --for {hint}" if hint else ""
+        fail(f"v4.0 模式仅支持 {'/'.join(MODES)}，收到 {args.mode}{migration}")
+    if args.list:
+        print(list_required(args.mode, args.l0))
+        return 0
+    if not args.task_dir:
+        fail("请提供任务目录，或使用 --list")
+    report = validate(Path(args.task_dir), args.mode, args.l0)
+    print(report.to_json() if args.json else report.render())
+    return 0 if report.ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.mode not in MODES:
-        hint = LEGACY_MODE_HINTS.get(args.mode)
-        migration = f"；请改用 --for {hint}" if hint else ""
-        parser.error(
-            f"v4.0 模式仅支持 {'/'.join(MODES)}，收到 {args.mode}{migration}"
-        )
-    if args.list:
-        print(list_required(args.mode, args.l0))
-        return 0
-    if not args.task_dir:
-        parser.error("请提供任务目录，或使用 --list")
-    report = validate(Path(args.task_dir), args.mode, args.l0)
-    print(report.to_json() if args.json else report.render())
-    return 0 if report.ok else 1
+    return run_validate_args(args, error_fn=parser.error)
 
 
 if __name__ == "__main__":

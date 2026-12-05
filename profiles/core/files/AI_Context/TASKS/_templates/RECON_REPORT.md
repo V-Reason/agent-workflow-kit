@@ -28,7 +28,7 @@ MODULE_MAP 核验：<一致 / 漂移>（漂移文件与现状逐条列出）
 - <风险 1>
 
 ## 6. Context Manifest
-建议由 `stage_context.py` 物理投喂的真实文件与 Token 预算：
+建议由 `workflow-cli.py stage` 物理投喂的真实文件与 Token 预算：
 - 固定层：<核对 L1>；模块层：<核对 L2>；代码层：<文件清单与估算>
 
 ## 7. Evidence
@@ -36,6 +36,6 @@ MODULE_MAP 核验：<一致 / 漂移>（漂移文件与现状逐条列出）
 - <命令 / 关键词 → EVIDENCE 路径>
 
 去向：Chat Planner 缺文件时由 Secretary 运行
-`stage_context.py --append --reason "<未解决未知项>" --files <paths>` 创建下一个
+`workflow-cli.py stage --append --reason "<未解决未知项>" --files <paths>` 创建下一个
 `NEED_FILES/ROUND_NN/`；Agent Planner 可直接只读检索仓库，仅在仓库外材料、敏感边界或冻结快照时升级。随后回 PLANNING / 原阶段。
 本报告不构成执行授权，不得包含任何项目文件修改。

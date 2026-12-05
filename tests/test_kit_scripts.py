@@ -14,8 +14,7 @@ import unittest
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
-_STAGE = _ROOT / "scripts" / "stage_context.py"
-_VALIDATE = _ROOT / "scripts" / "validate_handover.py"
+_CLI = _ROOT / "scripts" / "workflow-cli.py"
 _TASK_ID = "GD-2026-0001"
 
 
@@ -81,7 +80,7 @@ class StageContextTestBase(unittest.TestCase):
 
     def run_stage(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(_STAGE), str(self.task_dir), *args],
+            [sys.executable, str(_CLI), "stage", str(self.task_dir), *args],
             cwd=cwd or self.root,
             text=True,
             encoding="utf-8",

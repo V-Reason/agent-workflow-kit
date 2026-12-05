@@ -1,24 +1,16 @@
 # Agent Workflow Kit v4.0 使用指南
 
-v4.0 的主变化是：项目创建与装配由 `scripts/workflow.py` 完成，用户不再手工复制模板或逐项合并 Unity 文件。
+v4.0 的主变化是：项目创建、装配、上下文打包与交接门禁全部收口进 `scripts/workflow-cli.py`，用户不再手工复制模板或切分脚本。
 
 ## 1. 首次使用
 
 从套件根目录运行：
 
 ```bash
-python scripts/workflow.py
+python scripts/workflow-cli.py
 ```
 
-无参数进入中文向导。向导按顺序询问：
-
-1. 创建新项目或装配现有项目。
-2. 目标路径、项目名与项目类型。
-3. 是否允许 Git 初始化。
-4. 新 Python starter 是否执行 `uv sync`。
-5. 现有项目是否允许脏工作区或受保护配置差异。
-
-向导会先给出完整计划，再由用户确认。`Ctrl+C` 或回答 `N` 不写入文件。
+无参数进入极简交互 REPL（支持 `/help` 分组帮助、`/project` 绑定目标目录、`Tab` 补全提示以及 `/wizard` 或无参 `/create` / `/attach` 极简问答），也可直接调用子命令。`Ctrl+C` 取消当前行，`/quit` 退出。
 
 ## 2. 装配模式与 Layer
 
@@ -36,7 +28,7 @@ python scripts/workflow.py
 `core` 自动加入。`python-starter` 依赖 `python`，`unity2d-starter` 依赖 `unity2d`。检测到多个技术栈时可以组合，例如在 Unity 仓库中维护 Python 工具：
 
 ```bash
-python scripts/workflow.py attach <repo> \
+python scripts/workflow-cli.py attach <repo> \
   --layers core,generic,python,unity2d --dry-run
 ```
 
@@ -45,7 +37,7 @@ python scripts/workflow.py attach <repo> \
 ### 3.1 通用项目
 
 ```bash
-python scripts/workflow.py create ../my-project \
+python scripts/workflow-cli.py create ../my-project \
   --layers core,generic \
   --name "My Project" \
   --yes
@@ -56,7 +48,7 @@ python scripts/workflow.py create ../my-project \
 ### 3.2 Python starter
 
 ```bash
-python scripts/workflow.py create ../my-python \
+python scripts/workflow-cli.py create ../my-python \
   --layers core,generic,python,python-starter \
   --name "My Python Project" \
   --yes
@@ -65,7 +57,7 @@ python scripts/workflow.py create ../my-python \
 完成后可由用户选择：
 
 ```bash
-python scripts/workflow.py create ../my-python \
+python scripts/workflow-cli.py create ../my-python \
   --layers core,generic,python,python-starter \
   --git-init \
   --install-python-deps \
@@ -79,7 +71,7 @@ python scripts/workflow.py create ../my-python \
 v4.0 不直接生成完整 Unity 工程。先由 Unity Hub 创建空 2D 项目，再运行 `create` 装配 starter：
 
 ```bash
-python scripts/workflow.py create <unity-project> \
+python scripts/workflow-cli.py create <unity-project> \
   --layers core,generic,unity2d,unity2d-starter \
   --yes
 ```
@@ -87,7 +79,7 @@ python scripts/workflow.py create <unity-project> \
 对于已有内容的 Unity 项目，使用 `attach` 且只选择 `unity2d`：
 
 ```bash
-python scripts/workflow.py attach <unity-project> \
+python scripts/workflow-cli.py attach <unity-project> \
   --layers core,generic,unity2d \
   --yes
 ```
@@ -107,7 +99,7 @@ Packages/manifest.json
 ### 4.1 自动检测
 
 ```bash
-python scripts/workflow.py attach <project> --dry-run --json
+python scripts/workflow-cli.py attach <project> --dry-run --json
 ```
 
 不带 `--layers` 时，装配器始终选择 `core,generic`，并按项目标记追加 `python` 和/或 `unity2d`。自动检测不会选择 starter layer。
@@ -115,14 +107,14 @@ python scripts/workflow.py attach <project> --dry-run --json
 ### 4.2 显式选择
 
 ```bash
-python scripts/workflow.py attach <project> \
+python scripts/workflow-cli.py attach <project> \
   --layers core,generic,python --name "Existing Project" --yes
 ```
 
 项目名默认使用目录名。已经装配的 v4.0 项目可以重复 `attach` 相同 layers/name 作为幂等检查（自动继承既有 `WORKFLOW_PROFILE.toml` 中的参数）；如需为已装配项目追加非 starter layer（例如从 `core,generic` 补装 `python`），可使用 `--add-layers`：
 
 ```bash
-python scripts/workflow.py attach <project> --add-layers python --yes
+python scripts/workflow-cli.py attach <project> --add-layers python --yes
 ```
 
 ### 4.3 安全合并
@@ -147,7 +139,7 @@ Unity `Packages/manifest.json`、依赖、配置、公共接口等属于 Protect
 装配器检测到项目 Git 工作区有未提交修改时默认停止。CEO 确认目标范围后可以：
 
 ```bash
-python scripts/workflow.py attach <project> \
+python scripts/workflow-cli.py attach <project> \
   --layers core,generic,python \
   --allow-dirty \
   --dry-run
@@ -155,10 +147,10 @@ python scripts/workflow.py attach <project> \
 
 `--allow-dirty` 不降低写入安全规则；它只允许流程继续检查。目标文件仍受 ownership 和冲突规则保护。
 
-默认情况下，AI 工作流相关文件（`AGENTS.md`、`AI_Context/`、`.agents/skills/`、`scripts/` 下工作流脚本及 Unity 的 `Assets/AgentWorkflow/`）会被 Git 追踪；仅 `FEED_DROP/`、`NEED_FILES/` 等本地投喂副本会被 `.gitignore` 忽略。如需让 AI 工作流相关文件**不被 Git 追踪**（例如团队仓库暂不入库工作流底座），可在 `create` 或 `attach` 时传入 `--no-git-track-workflow`：
+默认情况下，AI 工作流相关文件（`AGENTS.md`、`AI_Context/`、`.agents/skills/`、`scripts/workflow-cli.py`、`scripts/workflow_kit/` 及 Unity 的 `Assets/AgentWorkflow/`）会被 Git 追踪；仅 `FEED_DROP/`、`NEED_FILES/` 等本地投喂副本会被 `.gitignore` 忽略。如需让 AI 工作流相关文件**不被 Git 追踪**（例如团队仓库暂不入库工作流底座），可在 `create` 或 `attach` 时传入 `--no-git-track-workflow`：
 
 ```bash
-python scripts/workflow.py attach <project> \
+python scripts/workflow-cli.py attach <project> \
   --no-git-track-workflow --yes
 ```
 
@@ -206,8 +198,8 @@ project_slug = "my-project"
 ### 7.1 status
 
 ```bash
-python scripts/workflow.py status .
-python scripts/workflow.py status . --json
+python scripts/workflow-cli.py status .
+python scripts/workflow-cli.py status . --json
 ```
 
 报告 clean、modified、missing、invalid 和“托管块外用户编辑”数量。该命令只读。
@@ -215,8 +207,8 @@ python scripts/workflow.py status . --json
 ### 7.2 doctor
 
 ```bash
-python scripts/workflow.py doctor .
-python scripts/workflow.py doctor . --json
+python scripts/workflow-cli.py doctor .
+python scripts/workflow-cli.py doctor . --json
 ```
 
 检查 profile/lock 一致性、托管文件哈希、必需上下文、task templates、`.agents/skills/` 数量和 Unity 标记。Python 项目未在工具配置中排除 `AI_Context/` 时给 WARN。
@@ -232,13 +224,13 @@ python scripts/workflow.py doctor . --json
 先检查（从套件仓库运行时可省略 `--from`；追加 `--diff` 可预览文本差异）：
 
 ```bash
-python scripts/workflow.py sync <project> --check --diff
+python scripts/workflow-cli.py sync <project> --check --diff
 ```
 
 从已装配项目内执行时传入新套件路径，脚本会自动自举委托给新套件执行：
 
 ```bash
-python scripts/workflow.py sync . \
+python scripts/workflow-cli.py sync . \
   --from <agent-workflow-kit-root> \
   --check
 ```
@@ -246,7 +238,7 @@ python scripts/workflow.py sync . \
 确认后应用：
 
 ```bash
-python scripts/workflow.py sync <project> \
+python scripts/workflow-cli.py sync <project> \
   --from <agent-workflow-kit-root> \
   --apply
 ```
@@ -254,7 +246,7 @@ python scripts/workflow.py sync <project> \
 如上游修复了模板 Bug 且本地 `SEEDED` 文件从未被修改，可显式追加 `--update-seeded`：
 
 ```bash
-python scripts/workflow.py sync <project> \
+python scripts/workflow-cli.py sync <project> \
   --from <agent-workflow-kit-root> \
   --apply --update-seeded
 ```
@@ -268,15 +260,15 @@ python scripts/workflow.py sync <project> \
 ## 8. 自定义 Profile
 
 ```bash
-python scripts/workflow.py profile list
-python scripts/workflow.py profile init ./profiles/team-stack --id team-stack
-python scripts/workflow.py profile validate ./profiles/team-stack
+python scripts/workflow-cli.py profile list
+python scripts/workflow-cli.py profile init ./profiles/team-stack --id team-stack
+python scripts/workflow-cli.py profile validate ./profiles/team-stack
 ```
 
 从外部目录装配：
 
 ```bash
-python scripts/workflow.py create <project> \
+python scripts/workflow-cli.py create <project> \
   --layers core,generic,team-stack \
   --profile-root ./profiles \
   --dry-run
@@ -306,25 +298,25 @@ Planner 的 `PLAN_vNN.md` 必须记录相同值。Secretary 更新 `AI_Context/P
 Agent Planner 默认直接只读仓库，Secretary 可生成固定基线：
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001
 ```
 
 Chat Planner 需要具体源文件时：
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001 \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 \
   --files src/app/domain/models.py
 ```
 
 分轮补料：
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001 \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 \
   --append --reason "确认调用契约" \
   --files src/app/interfaces/cli.py
 ```
 
-`stage_context.py` 要求项目存在 v4.0 Profile/Lock，并在 Manifest 记录：
+`stage` 子命令要求项目存在 v4.0 Profile/Lock，并在 Manifest 记录：
 
 - Workflow Version
 - Project Profile
@@ -337,10 +329,10 @@ python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001 \
 ## 11. 交接门禁
 
 ```bash
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for planner
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for worker
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for watchdog
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for archive
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for planner
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for worker
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for watchdog
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for archive
 ```
 
 校验器会检查 Task Brief、Manifest、Plan 中的 Profile 身份与当前项目 lock 完全一致。v3.1 任务作为历史保留，但不能作为 v4.0 活跃交接通过。
@@ -362,7 +354,7 @@ Profile Hash: sha256:...
 归档：
 
 ```bash
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0099 --l0 --for archive
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0099 --l0 --for archive
 ```
 
 ## 13. Unity 与 Computer-Use

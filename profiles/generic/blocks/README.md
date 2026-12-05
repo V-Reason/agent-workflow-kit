@@ -5,7 +5,7 @@
 先运行：
 
 ```bash
-python scripts/workflow.py doctor .
+python scripts/workflow-cli.py doctor .
 ```
 
 任务入口与批准凭证位于 `AI_Context/`。

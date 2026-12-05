@@ -41,7 +41,7 @@ NEED_FILES
 候选文件不列入，也不要求“可能有用”的模块。
 ```
 
-Secretary 用 `stage_context.py --append --reason "<目的>" --files ...` 自动创建下一轮；原 `FEED_DROP/` 与历史轮次保持不变。
+Secretary 用 `workflow-cli.py stage --append --reason "<目的>" --files ...` 自动创建下一轮；原 `FEED_DROP/` 与历史轮次保持不变。
 
 ### Agent 模式
 
@@ -112,7 +112,7 @@ L2 建议 `xhigh`；R2+ 加独立审查与分阶段门禁。模型与价格只�
 4. 由 CEO/Secretary 运行：
 
 ```bash
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for worker
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for worker
 ```
 
 5. 只把批准 PLAN、批准记录、Manifest 与项目根交 Worker。

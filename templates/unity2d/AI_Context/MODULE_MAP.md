@@ -11,8 +11,7 @@
 | `Assets/AgentWorkflow/Editor/WorkflowAuditWindow.cs` | AgentWorkflow.Editor | v4.0 装配文件、技能和 Unity 标记审计 | 菜单 Tools > Agent Workflow > Workflow Audit |
 | `Assets/Scripts/Editor/Tools/BootstrapSceneMenu.cs` | GAMEDEV.EditorTools | 场景装配菜单：插入/移除 GameBootstrap | 菜单 GAMEDEV > 搭建 |
 | `Assets/Tests/Editor/GameClockTests.cs` | GAMEDEV.Tests.Editor | GameClock EditMode 测试（6 用例） | Test Runner |
-| `scripts/workflow.py` | — | 项目装配、status、doctor 与 sync | CLI |
-| `scripts/validate_handover.py` | — | v4.0 交接包校验器 | CLI |
+| `scripts/workflow-cli.py` | — | 装配、status、doctor、sync、stage 与 validate 统一 CLI | CLI |
 
 ## 漂移记录
 

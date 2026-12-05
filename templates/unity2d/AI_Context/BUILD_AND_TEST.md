@@ -13,7 +13,7 @@
 | 层 | 操作 | 期望 |
 | --- | --- | --- |
 | V0 | 审阅 PLAN、接口、生命周期与 Non-goals | 无未决阻塞 |
-| V1 | `python scripts/workflow.py doctor .` + Unity Workflow Audit | 离线通过；Unity FAIL = 0 |
+| V1 | `python scripts/workflow-cli.py doctor .` + Unity Workflow Audit | 离线通过；Unity FAIL = 0 |
 | V2 | Assembly 编译 | 0 error |
 | V3 | Window > General > Test Runner > EditMode > Run All | 全绿；标 `UNITY_GUI_REQUIRED` |
 | V4 | 编辑器/运行时场景验证 | 观察点；截图/录屏仅在无法文本断言时使用 |
@@ -22,7 +22,7 @@
 ## 工作流审计
 
 ```bash
-python scripts/workflow.py doctor .
+python scripts/workflow-cli.py doctor .
 ```
 
 再在 Unity 选择 `Tools > Agent Workflow > Workflow Audit`，Console 期望 `FAIL=0`。该菜单属于 `UNITY_GUI_REQUIRED`，默认由 CEO 执行。除非项目另有已登记且真跑通过的 headless 入口，不得把菜单审计描述成 CLI 证据。
@@ -30,14 +30,14 @@ python scripts/workflow.py doctor .
 ## 上下文与交接
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-YYYY-NNNN --files Assets/Scripts/Core/GameClock.cs
-python scripts/stage_context.py AI_Context/TASKS/GD-YYYY-NNNN \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN --files Assets/Scripts/Core/GameClock.cs
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN \
   --append --reason "<chat planner 未解决的具体未知项>" \
   --files Assets/Scripts/Core/Extra.cs
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for planner
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for worker
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for watchdog
-python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for archive
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for planner
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for worker
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for watchdog
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for archive
 ```
 
 ## 证据

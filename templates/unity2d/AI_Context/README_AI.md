@@ -5,10 +5,10 @@ Secretary 准备基线，Planner 从 `FEED_DROP/` 与 `00_CONTEXT_MANIFEST.md` �
 ## 标准流程
 
 ```bash
-python scripts/stage_context.py AI_Context/TASKS/GD-2026-0001 \
+python scripts/workflow-cli.py stage AI_Context/TASKS/GD-2026-0001 \
   --files Assets/Scripts/Core/GameClock.cs
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for worker
-python scripts/validate_handover.py AI_Context/TASKS/GD-2026-0001 --for watchdog
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for worker
+python scripts/workflow-cli.py validate AI_Context/TASKS/GD-2026-0001 --for watchdog
 ```
 
 ## 加载规则

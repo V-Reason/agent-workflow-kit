@@ -9,15 +9,15 @@ required_paths = [
   "AGENTS.md",
   "AI_Context/PROJECT_BOARD.md",
   "AI_Context/TASKS/_templates/TASK_BRIEF.md",
-  "scripts/workflow.py",
-  "scripts/stage_context.py",
-  "scripts/validate_handover.py",
+  "scripts/workflow-cli.py",
+  "scripts/workflow_kit/stage_context.py",
+  "scripts/workflow_kit/validate_handover.py",
   ".agents/skills/worker-engine/SKILL.md",
 ]
 recommended_gates = [
-  "python scripts/workflow.py doctor .",
-  "python scripts/stage_context.py AI_Context/TASKS/GD-YYYY-NNNN",
-  "python scripts/validate_handover.py AI_Context/TASKS/GD-YYYY-NNNN --for planner",
+  "python scripts/workflow-cli.py doctor .",
+  "python scripts/workflow-cli.py stage AI_Context/TASKS/GD-YYYY-NNNN",
+  "python scripts/workflow-cli.py validate AI_Context/TASKS/GD-YYYY-NNNN --for planner",
 ]
 
 [detection]
@@ -26,8 +26,8 @@ any_paths = []
 
 [[actions]]
 type = "copy_file"
-source = "kit:scripts/workflow.py"
-target = "scripts/workflow.py"
+source = "kit:scripts/workflow-cli.py"
+target = "scripts/workflow-cli.py"
 ownership = "KIT_OWNED"
 
 [[actions]]
@@ -36,18 +36,6 @@ source = "kit:scripts/workflow_kit"
 target = "scripts/workflow_kit"
 ownership = "KIT_OWNED"
 exclude = ["__pycache__", "*.pyc", "*.pyo"]
-
-[[actions]]
-type = "copy_file"
-source = "kit:scripts/stage_context.py"
-target = "scripts/stage_context.py"
-ownership = "KIT_OWNED"
-
-[[actions]]
-type = "copy_file"
-source = "kit:scripts/validate_handover.py"
-target = "scripts/validate_handover.py"
-ownership = "KIT_OWNED"
 
 [[actions]]
 type = "copy_tree"

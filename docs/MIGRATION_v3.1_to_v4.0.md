@@ -6,7 +6,7 @@ v4.0 全面切换任务协议到 `Workflow Version: v4.0`。已有 v3.1 任务�
 
 | v3.1 | v4.0 |
 | --- | --- |
-| 手工复制模板、手工合并 Unity 文件 | `scripts/workflow.py` 向导或子命令 |
+| 手工复制模板、手工合并 Unity 文件 | `scripts/workflow-cli.py` 交互 REPL 或子命令 |
 | Python/Unity 模板各带一份脚本副本 | `core` profile 从 canonical 源装配脚本和技能 |
 | 无项目级装配状态 | `WORKFLOW_PROFILE.toml` + `WORKFLOW_LOCK.toml` |
 | 任务只记录 Workflow Version / Base Commit | 增加 Project Profile、layer 版本与 Profile Hash |
@@ -19,14 +19,14 @@ v4.0 全面切换任务协议到 `Workflow Version: v4.0`。已有 v3.1 任务�
 1. 在套件目录先查看将发生的变更：
 
 ```bash
-python scripts/workflow.py attach <project-root> \
+python scripts/workflow-cli.py attach <project-root> \
   --layers core,generic,python --dry-run --json
 ```
 
 Unity：
 
 ```bash
-python scripts/workflow.py attach <unity-project-root> \
+python scripts/workflow-cli.py attach <unity-project-root> \
   --layers core,generic,unity2d --dry-run --json
 ```
 
@@ -39,8 +39,8 @@ python scripts/workflow.py attach <unity-project-root> \
 5. 运行：
 
 ```bash
-python scripts/workflow.py status <project-root>
-python scripts/workflow.py doctor <project-root>
+python scripts/workflow-cli.py status <project-root>
+python scripts/workflow-cli.py doctor <project-root>
 ```
 
 6. 填写生成的 `AI_Context` 文档。已有同名 `AI_Context` 文档会保留，不会用 seed 覆盖。
@@ -57,8 +57,8 @@ python scripts/workflow.py doctor <project-root>
 从套件目录执行：
 
 ```bash
-python scripts/workflow.py sync <project-root> --from <agent-workflow-kit-root> --check
-python scripts/workflow.py sync <project-root> --from <agent-workflow-kit-root> --apply
+python scripts/workflow-cli.py sync <project-root> --from <agent-workflow-kit-root> --check
+python scripts/workflow-cli.py sync <project-root> --from <agent-workflow-kit-root> --apply
 ```
 
 安全规则：

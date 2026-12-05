@@ -18,11 +18,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-for _stream in (sys.stdout, sys.stderr):
-    _reconfigure = getattr(_stream, "reconfigure", None)
-    if _reconfigure is not None:
-        _reconfigure(encoding="utf-8")
-
 TASK_DIR_PATTERN = re.compile(r"^GD-\d{4}-\d{4}$")
 ROUND_DIR_PATTERN = re.compile(r"^ROUND_(\d{2})$")
 WORKFLOW_VERSION = "v4.0"
@@ -340,7 +335,7 @@ def _profile_identity(root: Path) -> tuple[str, str]:
     if not profile_path.is_file() or not lock_path.is_file():
         raise StageError(
             "v4.0 任务要求 AI_Context/WORKFLOW_PROFILE.toml 与 "
-            "AI_Context/WORKFLOW_LOCK.toml；请先用 scripts/workflow.py 装配项目"
+            "AI_Context/WORKFLOW_LOCK.toml；请先用 scripts/workflow-cli.py 装配项目"
         )
     try:
         profile = tomllib.loads(profile_path.read_text(encoding="utf-8"))
@@ -1049,48 +1044,52 @@ def _non_negative_int(value: str) -> int:
     return parsed
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="生成 v4.0 FEED_DROP 基线与 append-only NEED_FILES 补料轮"
-    )
+def add_stage_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Register stage subcommand arguments onto parser."""
     parser.add_argument("task_dir", help="任务目录，如 AI_Context/TASKS/GD-2026-0001")
-    parser.add_argument("--files", nargs="+", default=[], help="相对项目根加入的 L3 源文件")
-    parser.add_argument("--from-list", help="从文本清单批量读取源文件（相对当前目录）")
+    parser.add_argument("--files", nargs="+", default=[], help="加入 L3 的源文件")
+    parser.add_argument("--from-list", help="源文件清单文本")
     parser.add_argument(
         "--append",
         action="store_true",
-        help="创建下一个 NEED_FILES/ROUND_NN 增量补料轮（不修改 FEED_DROP）",
+        help="追加下一个 NEED_FILES/ROUND_NN 补料轮",
     )
     parser.add_argument(
         "--reason",
-        help="配合 --append 使用，记录本轮直接解决的未知项或验收问题",
+        help="配合 --append 记录本轮未知项",
     )
     parser.add_argument(
         "--no-chat-safe",
         action="store_true",
-        help="不将冷门扩展名改为 .txt 安全名",
+        help="保留冷门扩展名，不加 .txt 后缀",
     )
     parser.add_argument(
         "--git-diff",
         type=_non_negative_int,
         default=5,
         metavar="N",
-        help="包含近期 N 条 Git log/stat；0 表示关闭（默认 5）",
+        help="近期 Git log 条数（默认 5，0 关闭）",
     )
     parser.add_argument(
         "--budget-limit",
         type=_positive_int,
         default=150000,
         metavar="N",
-        help="总 Token 警告阈值（默认 150000）",
+        help="总 Token 告警阈值（默认 150000）",
     )
-    parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="生成 FEED_DROP 基线与 NEED_FILES 补料轮"
+    )
+    return add_stage_arguments(parser)
+
+
+def run_stage_args(args: argparse.Namespace) -> int:
+    """Execute stage command from parsed argparse namespace."""
     try:
         result, warnings = stage(
             args.task_dir,
@@ -1126,19 +1125,25 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         else:
-            print(f"stage_context 失败：{exc}", file=sys.stderr)
+            print(f"✗ stage 失败：{exc}", file=sys.stderr)
         return 1
 
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(
-            f"已生成 {result['feed_drop']} 与 {result['manifest']}；"
-            f"Total Token 估算 {result['tokens']['total']}"
+            f"✓ {result['feed_drop']} · {result['manifest']} · "
+            f"{result['tokens']['total']} tokens"
         )
         for warning in warnings:
-            print(f"[WARN] {warning}", file=sys.stderr)
+            print(f"⚠ {warning}", file=sys.stderr)
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return run_stage_args(args)
 
 
 if __name__ == "__main__":

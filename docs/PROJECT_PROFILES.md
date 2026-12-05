@@ -24,7 +24,7 @@ description = "团队内部声明式装配"
 requires = ["core"]
 conflicts = []
 required_paths = ["TEAM_STACK.md"]
-recommended_gates = ["python scripts/workflow.py doctor ."]
+recommended_gates = ["python scripts/workflow-cli.py doctor ."]
 
 [detection]
 all_paths = ["package.json"]
