@@ -276,9 +276,9 @@ python scripts/workflow-cli.py reinstall <project> --from <agent-workflow-kit-ro
 ```
 
 - 默认保留已有 `WorkflowProfile.toml` / `WORKFLOW_PROFILE.toml` 中的 `name`、`layers`、变量及 Git 选项（也可显式传 `--layers` 覆盖）。
-- 强制重写所有 `KIT_OWNED` 文件与 `MANAGED_BLOCK` 托管块（保留块外用户内容），并清除 `WorkflowConflicts.md` 及旧版 `AI_Context/` 锁定文件与旧脚本。
+- 强制重写所有 `KIT_OWNED` 文件与 `MANAGED_BLOCK` 托管块（保留块外用户内容），并清除 `WorkflowConflicts.md` 及旧版 `AI_Context/` 中未修改模板与旧脚本（用户自定义改过的旧文档或任务会保留并提示）。
 - 默认保留 `SEEDED` 上下文模板；即使显式加 `--with-seeded`，也仅重置核心 `SEEDED` 工作流文档，**绝不覆盖** `src/`、`tests/`、`Assets/Scripts/` 等 starter 业务源码。
-- 交互确认前默认先输出预览；自动化调用可传 `--yes`，建议配合 `--backup` 先备份。
+- 交互模式下仅在检测到脏工作区或受保护变更时询问放行；确认后输出单行应用摘要，自动化调用可传 `--yes`，建议配合 `--backup` 先备份。
 
 ### 7.5 backup（备份工作流文件）
 

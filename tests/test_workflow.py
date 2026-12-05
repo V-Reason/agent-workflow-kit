@@ -1499,7 +1499,7 @@ class WorkflowLifecycleTests(unittest.TestCase):
                 "attach",
                 str(project),
                 "--layers",
-                "core,generic",
+                "core,generic,python",
                 "--yes",
                 "--json",
             )
@@ -1546,12 +1546,18 @@ class WorkflowLifecycleTests(unittest.TestCase):
             self.assertFalse((project / "AGENTS.md").exists())
             self.assertFalse((project / "scripts" / "workflow-cli.py").exists())
             self.assertTrue((project / "AgentContext" / "ProjectBoard.md").is_file())
+            self.assertTrue((project / "AgentContext" / "BuildAndTest.md").is_file())
+            self.assertNotIn(
+                "AGENT_WORKFLOW_KIT:python:python",
+                (project / "AgentContext" / "BuildAndTest.md").read_text(encoding="utf-8"),
+            )
             self.assertTrue((project / "src" / "main.py").is_file())
             readme_after = (project / "README.md").read_text(encoding="utf-8")
             self.assertIn("User paragraph.", readme_after)
             self.assertNotIn("BEGIN AGENT_WORKFLOW_KIT:", readme_after)
 
-            # Full remove (without --keep-context) deletes remaining AgentContext files too.
+            # Full remove (without --keep-context) deletes remaining AgentContext files too,
+            # including BuildAndTest.md / CodingStandards.md that previously held managed blocks.
             full_removed = _run("remove", str(project), "--allow-dirty", "--yes", "--json")
             self.assertEqual(full_removed.returncode, 0, full_removed.stdout + full_removed.stderr)
             self.assertFalse((project / "AgentContext").exists())
@@ -1626,19 +1632,74 @@ class WorkflowLifecycleTests(unittest.TestCase):
                 "# user business logic MUST survive\nVALUE = 42\n",
             )
 
-            # Reinstall onto a legacy AI_Context project cleans legacy profile/lock/scripts into AgentContext/.
+            # Reinstall onto a legacy AI_Context project cleans legacy profile/lock/scripts into AgentContext/,
+            # preserves unchanged KIT_OWNED files like workflow-cli.py/ui.py, deletes unmodified seeded templates,
+            # and preserves user-modified legacy files with a warning list.
+            import hashlib
+
             legacy = Path(temp) / "legacy-reinstall"
             (legacy / "AI_Context").mkdir(parents=True)
-            (legacy / "scripts").mkdir(parents=True)
+            (legacy / "scripts" / "workflow_kit").mkdir(parents=True)
+            cli_bytes = (_ROOT / "scripts" / "workflow-cli.py").read_bytes()
+            ui_bytes = (_ROOT / "scripts" / "workflow_kit" / "ui.py").read_bytes()
+            (legacy / "scripts" / "workflow-cli.py").write_bytes(cli_bytes)
+            (legacy / "scripts" / "workflow_kit" / "ui.py").write_bytes(ui_bytes)
+            unmodified_board = b"# old seeded board\n"
+            modified_overview = b"# User Customized Overview\n"
+            (legacy / "AI_Context" / "PROJECT_BOARD.md").write_bytes(unmodified_board)
+            (legacy / "AI_Context" / "PROJECT_OVERVIEW.md").write_bytes(modified_overview)
             (legacy / "AI_Context" / "WORKFLOW_PROFILE.toml").write_text(
                 'schema_version = 1\nworkflow_version = "v4.0"\nname = "Legacy App"\nlayers = ["core", "generic"]\n',
+                encoding="utf-8",
+            )
+            (legacy / "AI_Context" / "WORKFLOW_LOCK.toml").write_text(
+                "\n".join(
+                    [
+                        "schema_version = 1",
+                        'kit_version = "4.0.0"',
+                        'workflow_version = "v4.0"',
+                        'project_name = "Legacy App"',
+                        'profile_hash = "sha256:0000"',
+                        'layers = ["core", "generic"]',
+                        'layer_versions = ["core@4.0.0", "generic@4.0.0"]',
+                        "",
+                        "[[managed_files]]",
+                        'path = "scripts/workflow-cli.py"',
+                        'ownership = "KIT_OWNED"',
+                        f'sha256 = "sha256:{hashlib.sha256(cli_bytes).hexdigest()}"',
+                        'layers = ["core"]',
+                        "",
+                        "[[managed_files]]",
+                        'path = "scripts/workflow_kit/ui.py"',
+                        'ownership = "KIT_OWNED"',
+                        f'sha256 = "sha256:{hashlib.sha256(ui_bytes).hexdigest()}"',
+                        'layers = ["core"]',
+                        "",
+                        "[[seeded_files]]",
+                        'path = "AI_Context/PROJECT_BOARD.md"',
+                        f'sha256 = "sha256:{hashlib.sha256(unmodified_board).hexdigest()}"',
+                        'layers = ["core"]',
+                        "",
+                        "[[seeded_files]]",
+                        'path = "AI_Context/PROJECT_OVERVIEW.md"',
+                        f'sha256 = "sha256:{hashlib.sha256(b"# original").hexdigest()}"',
+                        'layers = ["core"]',
+                        "",
+                    ]
+                ),
                 encoding="utf-8",
             )
             (legacy / "scripts" / "workflow.py").write_text("# legacy\n", encoding="utf-8")
             legacy_reinstall = _run("reinstall", str(legacy), "--yes", "--json")
             self.assertEqual(legacy_reinstall.returncode, 0, legacy_reinstall.stdout + legacy_reinstall.stderr)
+            legacy_payload = json.loads(legacy_reinstall.stdout)
             self.assertTrue((legacy / "AgentContext" / "WorkflowProfile.toml").is_file())
+            self.assertTrue((legacy / "scripts" / "workflow-cli.py").is_file())
+            self.assertTrue((legacy / "scripts" / "workflow_kit" / "ui.py").is_file())
             self.assertFalse((legacy / "AI_Context" / "WORKFLOW_PROFILE.toml").exists())
+            self.assertFalse((legacy / "AI_Context" / "PROJECT_BOARD.md").exists())
+            self.assertTrue((legacy / "AI_Context" / "PROJECT_OVERVIEW.md").is_file())
+            self.assertIn("AI_Context/PROJECT_OVERVIEW.md", legacy_payload["legacy_preserved"])
             self.assertFalse((legacy / "scripts" / "workflow.py").exists())
             doctor = _run("doctor", str(legacy), "--json")
             self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
@@ -1696,7 +1757,6 @@ class WorkflowLifecycleTests(unittest.TestCase):
                     "\n"   # keep layers
                     "n\n"  # no extra backup
                     "n\n"  # no --with-seeded
-                    "n\n"  # no --allow-dirty
                     "y\n"  # confirm reinstall
                     "/remove --keep-context\n"
                     "n\n"  # cancel remove first
@@ -1705,7 +1765,6 @@ class WorkflowLifecycleTests(unittest.TestCase):
                     "\n"   # bound project
                     "n\n"  # no keep-context
                     "y\n"  # backup first
-                    "n\n"  # no allow-dirty
                     "y\n"  # confirm remove
                     "/quit\n"
                 )
@@ -1714,6 +1773,93 @@ class WorkflowLifecycleTests(unittest.TestCase):
             self.assertTrue(custom_zip.is_file())
             self.assertIn("已取消", repl.stdout)
             self.assertFalse((project / "AgentContext").exists())
+
+    def test_wizard_dirty_git_preflight_brief_summary_and_recent_project(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "dirty-unity"
+            (project / "Assets").mkdir(parents=True)
+            (project / "ProjectSettings").mkdir()
+            (project / "ProjectSettings" / "ProjectVersion.txt").write_text(
+                "m_EditorVersion: 2022.3.40f1\n", encoding="utf-8"
+            )
+            (project / "Packages").mkdir()
+            (project / "Packages" / "manifest.json").write_text(
+                json.dumps(
+                    {"dependencies": {"com.unity.test-framework": "1.1.33"}},
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic,unity2d,unity2d-starter",
+                "--git-init",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            subprocess.run(["git", "-C", str(project), "add", "."], check=True, capture_output=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(project),
+                    "-c",
+                    "user.email=test@example.com",
+                    "-c",
+                    "user.name=Test",
+                    "commit",
+                    "-m",
+                    "init",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            # Dirty tracked file without /project binding in REPL:
+            (project / "AGENTS.md").write_text("# modified\n", encoding="utf-8")
+
+            repl = _run(
+                stdin=(
+                    "/reinstall\n"
+                    f"{project}\n"
+                    "y\n"  # allow-dirty prompted upfront!
+                    "\n"   # keep layers
+                    "n\n"  # no backup
+                    "n\n"  # no --with-seeded
+                    "y\n"  # confirm reinstall
+                    "/remove\n"
+                    "\n"   # recent project defaulted without /project!
+                    "y\n"  # allow-dirty prompted upfront!
+                    "n\n"  # no keep-context
+                    "n\n"  # no backup
+                    "y\n"  # confirm remove
+                    "/create\n"
+                    "\n"   # recent project defaulted again!
+                    "y\n"  # allow-dirty prompted upfront for create!
+                    "\n"   # default name
+                    "3\n"  # Unity (no Git 初始化 prompt because .git already exists!)
+                    "y\n"  # enable Git LFS
+                    "n\n"  # no-git-track-workflow
+                    "y\n"  # confirm create
+                    "/exit\n"
+                )
+            )
+            self.assertEqual(repl.returncode, 0, repl.stdout + repl.stderr)
+            self.assertIn("已应用：", repl.stdout)
+            self.assertIn("  + AgentContext/WorkflowProfile.toml", repl.stdout)
+            self.assertIn("  ~ AGENTS.md", repl.stdout)
+            self.assertTrue((project / "AgentContext" / "WorkflowProfile.toml").is_file())
+            self.assertIn(
+                "git_lfs = true",
+                (project / "AgentContext" / "WorkflowProfile.toml").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "git_track_workflow = false",
+                (project / "AgentContext" / "WorkflowProfile.toml").read_text(encoding="utf-8"),
+            )
 
 
 if __name__ == "__main__":

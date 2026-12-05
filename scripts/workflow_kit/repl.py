@@ -323,9 +323,17 @@ class WorkflowRepl:
             cwd = Path.cwd().resolve()
             if (cwd / PROFILE_PATH).is_file():
                 self.project = cwd
+        self._recent_project: Path | None = self.project
         self._prompt_session = None
         self._prompt_ready = False
         self._ansi_formatter = None
+
+    def remember_project(self, path: Path | None) -> None:
+        if path is not None and path.is_dir():
+            self._recent_project = path.resolve()
+
+    def _wizard_default_project(self) -> Path | None:
+        return self.project or self._recent_project
 
     def _active_dir(self) -> Path:
         return self.project if self.project is not None else Path.cwd().resolve()
@@ -491,14 +499,30 @@ class WorkflowRepl:
             self._cmd_project(rest)
             return True
         if name == "wizard":
-            self._wizard(self.project, None)
+            self._wizard(self._wizard_default_project(), None)
             return True
         if name in {"create", "attach", "sync", "reinstall", "backup", "remove"} and not rest:
-            self._wizard(self.project, name)
+            self._wizard(self._wizard_default_project(), name)
             return True
 
-        argv = [name, *self._resolve_task_or_project_args(name, rest)]
-        self._dispatch(argv, True)
+        resolved_args = self._resolve_task_or_project_args(name, rest)
+        argv = [name, *resolved_args]
+        rc = self._dispatch(argv, True)
+        if rc == 0 and name in {
+            "create",
+            "attach",
+            "sync",
+            "reinstall",
+            "backup",
+            "status",
+            "doctor",
+        }:
+            first_pos = next((t for t in resolved_args if not t.startswith("-")), None)
+            if first_pos is not None:
+                cand = Path(first_pos).expanduser()
+                if not cand.is_absolute():
+                    cand = (self._active_dir() / cand).resolve()
+                self.remember_project(cand)
         return True
 
     def _cmd_project(self, rest: list[str]) -> None:
@@ -515,4 +539,5 @@ class WorkflowRepl:
             print(self.palette.err(f"目录不存在：{candidate}"))
             return
         self.project = candidate
+        self._recent_project = candidate
         print(self.palette.ok(f"已绑定项目：{self.project}"))

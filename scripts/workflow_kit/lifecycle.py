@@ -25,6 +25,7 @@ from .merge import (
     decode_text,
     git_worktree_dirty,
     normalize_relpath,
+    sha256_bytes,
     strip_all_managed_blocks,
     target_path,
 )
@@ -226,8 +227,20 @@ def collect_workflow_artifacts(
         ):
             deletable.add("AGENTS.md")
 
-    # Never mark a host file with managed blocks for full deletion if it also appears in deletable.
-    deletable -= host_blocks
+    # Never mark external host files (or preserved context docs) for full deletion.
+    # When keep_context=False, workflow context files inside AgentContext/ or AI_Context/
+    # must be deleted completely even if they contain managed blocks.
+    protected_from_delete = {
+        rel
+        for rel in host_blocks
+        if keep_context
+        or (
+            not rel.startswith(f"{WORKFLOW_CONTEXT_DIR}/")
+            and not rel.startswith(f"{LEGACY_DIR}/")
+        )
+    }
+    host_blocks &= protected_from_delete
+    deletable -= protected_from_delete
     preserved -= deletable
 
     return sorted(deletable), sorted(host_blocks), sorted(preserved)
@@ -402,8 +415,10 @@ def read_reinstall_seed(project_root: Path) -> ProjectProfile | None:
     return None
 
 
-def collect_legacy_cleanup_paths(project_root: Path, *, planned_paths: Iterable[str] = ()) -> set[str]:
-    """Return legacy lock/profile/script paths to delete when reinstalling onto an older layout."""
+def collect_legacy_cleanup_paths(
+    project_root: Path, *, planned_paths: Iterable[str] = ()
+) -> tuple[set[str], list[str]]:
+    """Return (deletions, preserved_custom_legacy_files) when reinstalling onto an older layout."""
     root = project_root.resolve()
     deletions: set[str] = set()
     planned = {normalize_relpath(p) for p in planned_paths}
@@ -412,6 +427,8 @@ def collect_legacy_cleanup_paths(project_root: Path, *, planned_paths: Iterable[
         LEGACY_PROFILE_PATH,
         LEGACY_LOCK_PATH,
         f"{LEGACY_DIR}/WORKFLOW_CONFLICTS.md",
+        *_iter_tree_relpaths(root, f"{LEGACY_DIR}/TASKS/_templates"),
+        *_iter_tree_relpaths(root, f"{LEGACY_DIR}/Tasks/Templates"),
         *LEGACY_SCRIPTS,
     ):
         if (root / rel).is_file() and rel not in planned:
@@ -435,7 +452,31 @@ def collect_legacy_cleanup_paths(project_root: Path, *, planned_paths: Iterable[
                 rel = normalize_relpath(raw_path)
                 if rel not in planned and (root / rel).is_file():
                     deletions.add(rel)
-    return deletions
+        seeded = data.get("seeded_files")
+        if isinstance(seeded, list):
+            for item in seeded:
+                if not isinstance(item, dict):
+                    continue
+                raw_path = item.get("path")
+                expected_sha = item.get("sha256")
+                if not isinstance(raw_path, str) or not isinstance(expected_sha, str):
+                    continue
+                rel = normalize_relpath(raw_path)
+                if not rel.startswith(f"{LEGACY_DIR}/") or rel in planned:
+                    continue
+                candidate = root / rel
+                if candidate.is_file() and sha256_bytes(candidate.read_bytes()) == expected_sha:
+                    deletions.add(rel)
+
+    preserved_legacy = [
+        rel for rel in _iter_tree_relpaths(root, LEGACY_DIR) if rel not in deletions
+    ]
+    return deletions, preserved_legacy
+
+
+def remaining_legacy_files(project_root: Path) -> list[str]:
+    """Return any legacy AI_Context files still present on disk."""
+    return _iter_tree_relpaths(project_root.resolve(), LEGACY_DIR)
 
 
 def reinstall_workflow(
@@ -511,8 +552,10 @@ def reinstall_workflow(
         old_lock=old_lock,
     )
 
-    planned = set(result.additions) | set(result.updates)
-    legacy_deletions = collect_legacy_cleanup_paths(root, planned_paths=planned)
+    planned = set(result.additions) | set(result.updates) | set(result.skipped)
+    legacy_deletions, _preserved_legacy = collect_legacy_cleanup_paths(
+        root, planned_paths=planned
+    )
     if legacy_deletions:
         if not dry_run:
             apply_changes(root, {}, deletions=legacy_deletions)

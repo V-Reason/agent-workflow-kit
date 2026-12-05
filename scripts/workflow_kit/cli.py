@@ -10,14 +10,21 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import KIT_VERSION, PROFILE_SCHEMA_VERSION, WORKFLOW_VERSION
 from .assembly import assemble_project, write_conflict_report
 from .errors import DoctorError, UsageError, WorkflowError
-from .lifecycle import backup_workflow, read_reinstall_seed, reinstall_workflow, remove_workflow
+from .lifecycle import (
+    backup_workflow,
+    collect_workflow_artifacts,
+    read_reinstall_seed,
+    reinstall_workflow,
+    remaining_legacy_files,
+    remove_workflow,
+)
 from .lockfile import PROFILE_PATH, legacy_context_error, read_lock, read_profile
-from .merge import has_git_lfs
+from .merge import git_worktree_dirty, has_git_lfs
 from .profile import discover_profiles, expand_layers, load_profile
 from .repl import BUILTIN_LAYERS, WorkflowRepl
 from .stage_context import add_stage_arguments, run_stage_args
@@ -64,7 +71,13 @@ def _parse_variables(values: list[str] | None) -> dict[str, str]:
     return result
 
 
-def _emit(payload: dict[str, Any], as_json: bool, palette: Palette | None = None) -> None:
+def _emit(
+    payload: dict[str, Any],
+    as_json: bool,
+    palette: Palette | None = None,
+    *,
+    brief: bool = False,
+) -> None:
     if as_json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return
@@ -134,7 +147,16 @@ def _emit(payload: dict[str, Any], as_json: bool, palette: Palette | None = None
         additions = payload.get("additions") or []
         updates = payload.get("updates") or []
         removals = payload.get("removals") or []
-        if additions or updates or removals:
+        if brief and (additions or updates or removals):
+            summary = []
+            if additions:
+                summary.append(f"+{len(additions)}")
+            if updates:
+                summary.append(f"~{len(updates)}")
+            if removals:
+                summary.append(f"-{len(removals)}")
+            print(pal.meta("已应用：" + "  ".join(summary)))
+        elif additions or updates or removals:
             for path in additions:
                 print(f"  + {path}")
             for path in updates:
@@ -153,6 +175,12 @@ def _emit(payload: dict[str, Any], as_json: bool, palette: Palette | None = None
             print(pal.meta("已是最新"))
         if payload.get("preserved"):
             print(pal.meta(f"保留 {len(payload['preserved'])} 个上下文文件"))
+        if payload.get("legacy_preserved"):
+            print(
+                pal.warn(
+                    f"旧版 AI_Context/ 仍有 {len(payload['legacy_preserved'])} 个自定义文件已保留，请按需迁移"
+                )
+            )
         if payload.get("skipped"):
             print(pal.meta(f"保留 {len(payload['skipped'])} 个已有文件"))
         if payload.get("seeded_updates"):
@@ -188,6 +216,14 @@ def _detect_default_attach_layers(
     return layers
 
 
+def _is_unity_empty_project(project: Path) -> bool:
+    return (
+        (project / "Assets").is_dir()
+        and (project / "ProjectSettings" / "ProjectVersion.txt").is_file()
+        and (project / "Packages" / "manifest.json").is_file()
+    )
+
+
 def _assemble_command(
     args: argparse.Namespace,
     mode: str,
@@ -205,16 +241,10 @@ def _assemble_command(
     if mode == "create" and project.exists():
         if not project.is_dir():
             raise UsageError(f"目标不是目录：{project}")
-        if any(project.iterdir()):
-            has_unity = (
-                (project / "Assets").is_dir()
-                and (project / "ProjectSettings" / "ProjectVersion.txt").is_file()
-                and (project / "Packages" / "manifest.json").is_file()
+        if any(project.iterdir()) and not _is_unity_empty_project(project):
+            raise UsageError(
+                "create 目标必须不存在、为空目录，或已经是 Unity Hub 空项目"
             )
-            if not has_unity:
-                raise UsageError(
-                    "create 目标必须不存在、为空目录，或已经是 Unity Hub 空项目"
-                )
     if mode == "attach" and not project.is_dir():
         raise UsageError(f"项目目录不存在：{project}")
 
@@ -308,12 +338,14 @@ def _assemble_command(
         _emit(result.to_dict(), args.json, palette)
         return result.exit_code
 
-    if not args.yes and not args.dry_run:
-        if result.changes:
-            print(palette.meta("待变更："))
-            for path in result.changes:
-                print(f"  - {path}")
-        if input("确认？[y/N] ").strip().lower() not in {"y", "yes"}:
+    confirmed = not args.yes and not args.dry_run
+    if confirmed:
+        if not _confirm_changes(
+            palette,
+            additions=result.additions,
+            updates=result.updates,
+            removals=result.removals,
+        ):
             print(palette.meta("已取消"))
             return 1
         result = assemble_project(
@@ -351,7 +383,7 @@ def _assemble_command(
         payload["git_lfs_local_configured"] = _configure_git_lfs(
             project, palette, as_json=args.json
         )
-    _emit(payload, args.json, palette)
+    _emit(payload, args.json, palette, brief=confirmed)
     return 0
 
 
@@ -504,7 +536,8 @@ def _remove_command(args: argparse.Namespace, palette: Palette) -> int:
     if args.dry_run:
         _emit(preview.to_dict(), args.json, palette)
         return 0
-    if not args.yes and not _confirm_changes(
+    confirmed = not args.yes and not args.dry_run
+    if confirmed and not _confirm_changes(
         palette,
         updates=preview.updates,
         removals=preview.removals,
@@ -521,7 +554,7 @@ def _remove_command(args: argparse.Namespace, palette: Palette) -> int:
         dry_run=False,
         allow_dirty=args.allow_dirty,
     )
-    _emit(result.to_dict(), args.json, palette)
+    _emit(result.to_dict(), args.json, palette, brief=confirmed)
     return 0
 
 
@@ -629,7 +662,8 @@ def _reinstall_command(args: argparse.Namespace, palette: Palette) -> int:
     if preview.status == "blocked":
         _emit(preview.to_dict(), args.json, palette)
         return preview.exit_code
-    if not args.yes and not _confirm_changes(
+    confirmed = not args.yes and not args.dry_run
+    if confirmed and not _confirm_changes(
         palette,
         additions=preview.additions,
         updates=preview.updates,
@@ -664,11 +698,14 @@ def _reinstall_command(args: argparse.Namespace, palette: Palette) -> int:
     payload = result.to_dict()
     if actual_backup is not None:
         payload["backup_path"] = str(actual_backup)
+    legacy_preserved = remaining_legacy_files(project)
+    if legacy_preserved:
+        payload["legacy_preserved"] = legacy_preserved
     if result.git_lfs:
         payload["git_lfs_local_configured"] = _configure_git_lfs(
             project, palette, as_json=args.json
         )
-    _emit(payload, args.json, palette)
+    _emit(payload, args.json, palette, brief=confirmed)
     return 0
 
 
@@ -795,11 +832,32 @@ def _profile_command(args: argparse.Namespace, palette: Palette) -> int:
     raise UsageError(f"未知 profile 子命令：{args.profile_action}")
 
 
+def _wizard_dirty_check(project_path: Path, palette: Palette) -> tuple[bool, bool]:
+    """Prompt for --allow-dirty only when the target git repo has uncommitted edits."""
+    if project_path.exists() and git_worktree_dirty(project_path):
+        print(palette.warn("检测到目标 Git 工作区存在未提交改动"))
+        allow = input("允许脏工作区继续 [y/N]：").strip().lower() in {"y", "yes"}
+        if not allow:
+            print(palette.meta("已取消"))
+            return False, False
+        return True, True
+    return True, False
+
+
+def _wizard_prompt_protected(palette: Palette, protected: list[str]) -> bool:
+    if not protected:
+        return False
+    for item in protected:
+        print("  " + palette.warn(f"受保护变更：{item}"))
+    return input("允许更新受保护配置 [y/N]：").strip().lower() in {"y", "yes"}
+
+
 def run_wizard(
     palette: Palette,
     *,
     default_project: Path | None = None,
     preset_mode: str | None = None,
+    on_project_selected: Callable[[Path], None] | None = None,
 ) -> int:
     """Minimal interactive setup wizard used by /wizard and bare lifecycle commands."""
     try:
@@ -825,8 +883,11 @@ def run_wizard(
         if not path:
             raise UsageError("路径不能为空")
         project_path = Path(path).expanduser().resolve()
+        if on_project_selected is not None and project_path.is_dir():
+            on_project_selected(project_path)
 
         if action == "3":
+            existing_profile = read_profile(project_path)
             mode = input("模式 1.仅检查 2.应用更新 [2]：").strip() or "2"
             if mode not in {"1", "2"}:
                 raise UsageError(f"未知更新模式：{mode}")
@@ -834,36 +895,89 @@ def run_wizard(
             if mode == "1":
                 argv.append("--diff")
             else:
+                ok, allow_dirty = _wizard_dirty_check(project_path, palette)
+                if not ok:
+                    return 1
+                if allow_dirty:
+                    argv.append("--allow-dirty")
                 if input("更新未修改 SEEDED 模板 [y/N]：").strip().lower() in {"y", "yes"}:
                     argv.append("--update-seeded")
-                if input("允许脏工作区 [y/N]：").strip().lower() in {"y", "yes"}:
-                    argv.append("--allow-dirty")
-                if input("允许受保护配置变更 [y/N]：").strip().lower() in {"y", "yes"}:
+                old_lock = read_lock(project_path)
+                preview = assemble_project(
+                    kit_root=_kit_root(),
+                    project_root=project_path,
+                    layer_ids=list(existing_profile.layers),
+                    name=existing_profile.name,
+                    variables=existing_profile.variables,
+                    mode="sync",
+                    dry_run=True,
+                    accept_protected=False,
+                    allow_dirty=allow_dirty,
+                    git_track_workflow=existing_profile.git_track_workflow,
+                    git_lfs=existing_profile.git_lfs,
+                    old_lock=old_lock,
+                )
+                if _wizard_prompt_protected(palette, preview.protected):
                     argv.append("--accept-protected")
             return dispatch_args(argv, in_repl=True, palette=palette)
 
         if action == "4":
+            if not project_path.is_dir():
+                raise UsageError(f"目标目录不存在：{project_path}")
+            ok, allow_dirty = _wizard_dirty_check(project_path, palette)
+            if not ok:
+                return 1
             seed = read_reinstall_seed(project_path)
             argv = ["reinstall", path]
+            if allow_dirty:
+                argv.append("--allow-dirty")
+            chosen_layers: list[str] = []
             if seed and seed.layers:
-                print(palette.meta(f"当前配置：{seed.name} · layers={','.join(seed.layers)}"))
+                flags_meta = (
+                    f"git-track={'开' if seed.git_track_workflow else '关'} · "
+                    f"git-lfs={'开' if seed.git_lfs else '关'}"
+                )
+                print(
+                    palette.meta(
+                        f"当前配置：{seed.name} · layers={','.join(seed.layers)} · {flags_meta}"
+                    )
+                )
                 chosen = input(f"重装层 [{','.join(seed.layers)}]：").strip()
                 if chosen:
                     argv.extend(["--layers", chosen])
-            elif project_path.is_dir():
+                    chosen_layers = _split_layers([chosen])
+                else:
+                    chosen_layers = list(seed.layers)
+            else:
                 detected = _detect_default_attach_layers(project_path, ())
                 chosen = input(f"重装层 [{','.join(detected)}]：").strip()
-                argv.extend(["--layers", chosen or ",".join(detected)])
+                chosen_layers = _split_layers([chosen]) if chosen else detected
+                argv.extend(["--layers", ",".join(chosen_layers)])
             backup_ans = input("重装前先备份 [Y/n]：").strip().lower()
             if backup_ans not in {"n", "no"}:
                 argv.append("--backup")
-            if input("覆盖核心 SEEDED 模板（不改业务代码）[y/N]：").strip().lower() in {"y", "yes"}:
+            with_seeded = input("覆盖核心 SEEDED 模板（不改业务代码）[y/N]：").strip().lower() in {
+                "y",
+                "yes",
+            }
+            if with_seeded:
                 argv.append("--with-seeded")
-            if input("允许脏工作区 [y/N]：").strip().lower() in {"y", "yes"}:
-                argv.append("--allow-dirty")
+            preview, _ = reinstall_workflow(
+                kit_root=_kit_root(),
+                target_root=project_path,
+                layers=chosen_layers,
+                accept_protected=False,
+                with_seeded=with_seeded,
+                dry_run=True,
+                allow_dirty=allow_dirty,
+            )
+            if _wizard_prompt_protected(palette, preview.protected):
+                argv.append("--accept-protected")
             return dispatch_args(argv, in_repl=True, palette=palette)
 
         if action == "5":
+            if not project_path.is_dir():
+                raise UsageError(f"项目目录不存在：{project_path}")
             argv = ["backup", path]
             dest = input("备份路径（回车默认上级目录 zip）：").strip()
             if dest:
@@ -873,25 +987,43 @@ def run_wizard(
             return dispatch_args(argv, in_repl=True, palette=palette)
 
         if action == "6":
+            if not project_path.is_dir():
+                raise UsageError(f"项目目录不存在：{project_path}")
+            deletable, host_blocks, _ = collect_workflow_artifacts(project_path)
+            if not deletable and not host_blocks:
+                raise UsageError(f"未在 {project_path} 检测到可移除的工作流文件")
+            ok, allow_dirty = _wizard_dirty_check(project_path, palette)
+            if not ok:
+                return 1
             argv = ["remove", path]
+            if allow_dirty:
+                argv.append("--allow-dirty")
             if input("保留任务台账与上下文文档 [y/N]：").strip().lower() in {"y", "yes"}:
                 argv.append("--keep-context")
             backup_ans = input("删除前先备份 [Y/n]：").strip().lower()
             if backup_ans not in {"n", "no"}:
                 argv.append("--backup")
-            if input("允许脏工作区 [y/N]：").strip().lower() in {"y", "yes"}:
-                argv.append("--allow-dirty")
             return dispatch_args(argv, in_repl=True, palette=palette)
 
         if action == "2":
+            if not project_path.is_dir():
+                raise UsageError(f"项目目录不存在：{project_path}")
             if (legacy_msg := legacy_context_error(project_path)) is not None:
                 raise UsageError(legacy_msg)
+            ok, allow_dirty = _wizard_dirty_check(project_path, palette)
+            if not ok:
+                return 1
             argv = ["attach", path]
+            if allow_dirty:
+                argv.append("--allow-dirty")
             default_track = True
             default_lfs = False
             selected_layers: list[str] = []
+            existing_profile = None
+            existing_lock = None
             if (project_path / PROFILE_PATH).is_file():
                 existing_profile = read_profile(project_path)
+                existing_lock = read_lock(project_path)
                 default_track = existing_profile.git_track_workflow
                 default_lfs = existing_profile.git_lfs
                 selected_layers = list(existing_profile.layers)
@@ -900,7 +1032,7 @@ def run_wizard(
                 if added:
                     argv.extend(["--add-layers", added])
                     selected_layers.extend(_split_layers([added]))
-            elif project_path.is_dir():
+            else:
                 detected = _detect_default_attach_layers(project_path, ())
                 chosen = input(f"装配层 [{','.join(detected)}]：").strip()
                 if chosen:
@@ -908,6 +1040,7 @@ def run_wizard(
                     selected_layers = _split_layers([chosen])
                 else:
                     selected_layers = detected
+            lfs_enabled = default_lfs
             if "unity2d" in selected_layers:
                 lfs_hint = "[Y/n]" if default_lfs else "[y/N]"
                 lfs_ans = input(f"启用 Git LFS（Unity 二进制资产）{lfs_hint}：").strip().lower()
@@ -917,11 +1050,32 @@ def run_wizard(
             track_ans = input(f"Git 追踪工作流文件 {track_hint}：").strip().lower()
             track_enabled = default_track if not track_ans else track_ans in {"y", "yes"}
             argv.append("--git-track-workflow" if track_enabled else "--no-git-track-workflow")
-            if input("允许脏工作区 [y/N]：").strip().lower() in {"y", "yes"}:
-                argv.append("--allow-dirty")
-            if input("允许受保护配置变更 [y/N]：").strip().lower() in {"y", "yes"}:
+            preview = assemble_project(
+                kit_root=_kit_root(),
+                project_root=project_path,
+                layer_ids=selected_layers,
+                name=existing_profile.name if existing_profile else project_path.name,
+                variables=existing_profile.variables if existing_profile else {},
+                mode="attach",
+                dry_run=True,
+                accept_protected=False,
+                allow_dirty=allow_dirty,
+                git_track_workflow=track_enabled,
+                git_lfs=lfs_enabled,
+                old_lock=existing_lock,
+            )
+            if _wizard_prompt_protected(palette, preview.protected):
                 argv.append("--accept-protected")
             return dispatch_args(argv, in_repl=True, palette=palette)
+
+        if project_path.exists():
+            if not project_path.is_dir():
+                raise UsageError(f"目标不是目录：{project_path}")
+            if any(project_path.iterdir()) and not _is_unity_empty_project(project_path):
+                raise UsageError("目录非空且非 Unity Hub 空工程；请改用 /attach 或 /reinstall")
+        ok, allow_dirty = _wizard_dirty_check(project_path, palette)
+        if not ok:
+            return 1
 
         name = input(f"名称 [{project_path.name}]：").strip() or project_path.name
         kind = input("类型 1.通用 2.Python 3.Unity [1]：").strip() or "1"
@@ -933,8 +1087,11 @@ def run_wizard(
         if layers is None:
             raise UsageError("未知类型")
         argv = ["create", path, "--layers", layers, "--name", name]
-        if input("Git 初始化 [y/N]：").strip().lower() in {"y", "yes"}:
-            argv.append("--git-init")
+        if allow_dirty:
+            argv.append("--allow-dirty")
+        if not (project_path / ".git").exists():
+            if input("Git 初始化 [y/N]：").strip().lower() in {"y", "yes"}:
+                argv.append("--git-init")
         if kind == "2" and input("uv sync 安装依赖 [y/N]：").strip().lower() in {"y", "yes"}:
             argv.append("--install-python-deps")
         git_lfs = False
@@ -958,15 +1115,16 @@ def run_wizard(
                 mode="create",
                 dry_run=True,
                 accept_protected=False,
+                allow_dirty=allow_dirty,
                 git_track_workflow=git_track,
                 git_lfs=git_lfs,
             )
-            if preview.protected and not preview.conflicts:
-                for item in preview.protected:
-                    print("  " + palette.warn(f"受保护变更：{item}"))
-                if input("允许更新受保护配置 [y/N]：").strip().lower() in {"y", "yes"}:
-                    argv.append("--accept-protected")
-        return dispatch_args(argv, in_repl=True, palette=palette)
+            if not preview.conflicts and _wizard_prompt_protected(palette, preview.protected):
+                argv.append("--accept-protected")
+        rc = dispatch_args(argv, in_repl=True, palette=palette)
+        if rc == 0 and on_project_selected is not None and project_path.is_dir():
+            on_project_selected(project_path)
+        return rc
     except WorkflowError as exc:
         print(palette.err(str(exc)), file=sys.stderr)
         return exc.exit_code
@@ -1217,7 +1375,10 @@ def main(argv: list[str] | None = None) -> int:
                 cmd_argv, in_repl=in_repl, palette=palette
             ),
             wizard_fn=lambda proj, mode: run_wizard(
-                palette, default_project=proj, preset_mode=mode
+                palette,
+                default_project=proj,
+                preset_mode=mode,
+                on_project_selected=repl.remember_project,
             ),
             available_layers=layers or BUILTIN_LAYERS,
         )
