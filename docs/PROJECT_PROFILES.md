@@ -140,9 +140,9 @@ protected = true
 
 | 类型 | 首次装配 | `sync` 行为 |
 | --- | --- | --- |
-| `KIT_OWNED` | 目标不存在则写入；不同内容阻断 | 当前哈希等于 lock 时更新；用户修改则阻断 |
-| `MANAGED_BLOCK` | 保留标记外内容并插入/更新块 | 块内未修改时更新；只改块外时可安全更新 |
-| `SEEDED` | 目标不存在才写入 | 永不覆盖 |
+| `KIT_OWNED` | 目标不存在则写入；不同内容阻断 | 当前哈希等于 lock 时更新；废弃且未改文件安全清理；用户修改则阻断 |
+| `MANAGED_BLOCK` | 保留标记外内容并插入/更新块 | 块内未修改时更新；废弃且未改块安全剥离；只改块外时可安全更新 |
+| `SEEDED` | 目标不存在才写入，并在 `[[seeded_files]]` 记录初始哈希 | 默认不覆盖；上游更新且本地未改时提示（可用 `--update-seeded` 更新），本地已改永远跳过 |
 | `MERGED_CONFIG` | 只补缺失配置；可能要求保护性确认 | 继续只补缺失配置并提示差异 |
 
 ## 模板变量
@@ -164,7 +164,7 @@ AI_Context/WORKFLOW_PROFILE.toml
 AI_Context/WORKFLOW_LOCK.toml
 ```
 
-`WORKFLOW_PROFILE.toml` 是项目声明的 layer 与参数；`WORKFLOW_LOCK.toml` 是机器生成的版本、Profile Hash、文件所有权与 SHA-256。不要手工伪造 lock。
+`WORKFLOW_PROFILE.toml` 是项目声明的 layer 与参数；`WORKFLOW_LOCK.toml` 是机器生成的版本、Profile Hash、`[[managed_files]]` 所有权与 SHA-256，以及可选的 `[[seeded_files]]` 模板初始哈希基线。`status` / `doctor` 不会因用户编辑 `SEEDED` 文件而报错。不要手工伪造 lock。
 
 任务 Manifest、TASK_BRIEF 与 PLAN 必须记录：
 

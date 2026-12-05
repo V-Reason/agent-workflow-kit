@@ -45,6 +45,7 @@ class WorkflowCreateTests(unittest.TestCase):
                     "1\n"
                     "n\n"
                     "y\n"
+                    "y\n"
                 )
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -165,6 +166,31 @@ class WorkflowCreateTests(unittest.TestCase):
             doctor = _run("doctor", str(project), "--json")
             self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
 
+    def test_wizard_can_disable_git_track_workflow(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "wizard-untracked"
+            result = _run(
+                stdin=(
+                    "1\n"
+                    f"{project}\n"
+                    "Untracked Wizard\n"
+                    "1\n"
+                    "y\n"
+                    "n\n"
+                    "y\n"
+                )
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
+            self.assertIn("core:git-ignore-workflow", gitignore)
+            self.assertIn("/AI_Context/", gitignore)
+            self.assertIn(
+                "git_track_workflow = false",
+                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                    encoding="utf-8"
+                ),
+            )
+
 
 class WorkflowAttachTests(unittest.TestCase):
     def _attach_generic(self, project: Path) -> subprocess.CompletedProcess[str]:
@@ -250,6 +276,84 @@ class WorkflowAttachTests(unittest.TestCase):
             self.assertIn("只允许 create", json.loads(result.stdout)["error"])
             self.assertFalse((project / "AGENTS.md").exists())
 
+    def test_repeat_attach_preserves_existing_variables(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "vars"
+            project.mkdir()
+            first = _run(
+                "attach",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--name",
+                "Var Project",
+                "--variable",
+                "owner=alice",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+
+            second = _run(
+                "attach",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--name",
+                "Var Project",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+            profile_text = (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('owner = "alice"', profile_text)
+
+    def test_attach_add_layers_incrementally_and_rejects_starter(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "incremental"
+            project.mkdir()
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--name",
+                "Incremental",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            (project / "pyproject.toml").write_text('[project]\nname = "inc"\n', encoding="utf-8")
+
+            rejected = _run(
+                "attach",
+                str(project),
+                "--add-layers",
+                "python-starter",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+            self.assertIn("create_only", json.loads(rejected.stdout)["error"])
+
+            added = _run(
+                "attach",
+                str(project),
+                "--add-layers",
+                "python",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
+            agents = (project / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("AGENT_WORKFLOW_KIT:python", agents)
+            profile_text = (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('"python"', profile_text)
+
 
 class WorkflowUnityTests(unittest.TestCase):
     def _make_unity(self, root: Path, *, include_test_framework: bool = True) -> None:
@@ -322,6 +426,80 @@ class WorkflowUnityTests(unittest.TestCase):
             self.assertFalse((project / "AGENTS.md").exists())
             self.assertTrue((project / "AI_Context" / "WORKFLOW_CONFLICTS.md").is_file())
 
+    def test_attach_rejects_unity_starter_with_create_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "unity-starter-attach"
+            project.mkdir()
+            self._make_unity(project)
+            result = _run(
+                "attach",
+                str(project),
+                "--layers",
+                "core,generic,unity2d,unity2d-starter",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("workflow.py create", json.loads(result.stdout)["error"])
+
+    def test_wizard_create_empty_unity_prompts_for_protected_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "unity-wizard"
+            project.mkdir()
+            self._make_unity(project, include_test_framework=False)
+            result = _run(
+                stdin=(
+                    "1\n"
+                    f"{project}\n"
+                    "Unity Wizard\n"
+                    "3\n"
+                    "n\n"
+                    "y\n"
+                    "y\n"
+                    "y\n"
+                )
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            manifest = json.loads(
+                (project / "Packages" / "manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("com.unity.test-framework", manifest["dependencies"])
+            self.assertTrue(
+                (project / "Assets" / "Scripts" / "Core" / "GameBootstrap.cs").is_file()
+            )
+
+    def test_unity_no_git_track_workflow_ignores_agent_workflow_assets_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "unity-untracked"
+            project.mkdir()
+            self._make_unity(project)
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic,unity2d,unity2d-starter",
+                "--no-git-track-workflow",
+                "--git-init",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
+            self.assertIn("/Assets/AgentWorkflow/", gitignore)
+            self.assertIn("/Assets/AgentWorkflow.meta", gitignore)
+
+            git_status = subprocess.run(
+                ["git", "-C", str(project), "status", "--porcelain", "-uall"],
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                check=True,
+            )
+            untracked = git_status.stdout
+            self.assertNotIn("Assets/AgentWorkflow/", untracked)
+            self.assertNotIn("AI_Context/", untracked)
+            self.assertIn("Assets/Scripts/Core/GameBootstrap.cs", untracked)
+
 
 class WorkflowStatusAndSyncTests(unittest.TestCase):
     def _create_custom_kit(self, root: Path) -> Path:
@@ -373,6 +551,87 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
             self.assertEqual(json.loads(status.stdout)["status"], "ok")
             doctor = _run("doctor", str(project), "--json")
             self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+
+    def test_wizard_can_disable_git_track_workflow(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "wizard-untracked"
+            result = _run(
+                stdin=(
+                    "1\n"
+                    f"{project}\n"
+                    "Untracked Wizard\n"
+                    "1\n"
+                    "y\n"
+                    "n\n"
+                    "y\n"
+                )
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
+            self.assertIn("core:git-ignore-workflow", gitignore)
+            self.assertIn("/AI_Context/", gitignore)
+            self.assertIn(
+                "git_track_workflow = false",
+                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                    encoding="utf-8"
+                ),
+            )
+
+    def test_no_git_track_workflow_ignores_ai_files_and_can_toggle_back(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "untracked"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--no-git-track-workflow",
+                "--git-init",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            payload = json.loads(created.stdout)
+            self.assertFalse(payload["git_track_workflow"])
+
+            git_status = subprocess.run(
+                ["git", "-C", str(project), "status", "--porcelain"],
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                check=True,
+            )
+            tracked_candidates = {
+                line[3:].strip()
+                for line in git_status.stdout.splitlines()
+                if line.strip()
+            }
+            self.assertEqual(tracked_candidates, {".gitignore", "README.md"})
+
+            sync_check = _run("sync", str(project), "--check", "--json")
+            self.assertEqual(sync_check.returncode, 0, sync_check.stdout + sync_check.stderr)
+            self.assertFalse(json.loads(sync_check.stdout)["git_track_workflow"])
+            self.assertEqual(json.loads(sync_check.stdout)["changes"], [])
+
+            toggled = _run(
+                "attach",
+                str(project),
+                "--git-track-workflow",
+                "--allow-dirty",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(toggled.returncode, 0, toggled.stdout + toggled.stderr)
+            self.assertTrue(json.loads(toggled.stdout)["git_track_workflow"])
+            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
+            self.assertNotIn("core:git-ignore-workflow", gitignore)
+            self.assertNotIn("/AGENTS.md", gitignore)
+            self.assertNotIn(
+                "git_track_workflow",
+                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                    encoding="utf-8"
+                ),
+            )
 
             (project / "scripts" / "stage_context.py").write_text(
                 "# tampered\n", encoding="utf-8"
@@ -635,6 +894,446 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
             validate = _run("profile", "validate", str(profile), "--json")
             self.assertEqual(validate.returncode, 0, validate.stdout + validate.stderr)
             self.assertEqual(json.loads(validate.stdout)["id"], "team-stack")
+
+    def test_seeded_baseline_tracked_and_safe_update_with_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            custom_root = Path(temp) / "custom"
+            profile = custom_root / "team-seed"
+            (profile / "files").mkdir(parents=True)
+            (profile / "profile.toml").write_text(
+                "\n".join(
+                    [
+                        "schema_version = 1",
+                        'id = "team-seed"',
+                        'version = "1.0.0"',
+                        'display_name = "Team Seed"',
+                        'description = "seeded files"',
+                        'requires = ["core"]',
+                        "conflicts = []",
+                        "required_paths = []",
+                        "recommended_gates = []",
+                        "[detection]",
+                        "all_paths = []",
+                        "any_paths = []",
+                        "[[actions]]",
+                        'type = "copy_file"',
+                        'source = "files/clean.txt"',
+                        'target = "SEED_CLEAN.txt"',
+                        'ownership = "SEEDED"',
+                        "[[actions]]",
+                        'type = "copy_file"',
+                        'source = "files/custom.txt"',
+                        'target = "SEED_CUSTOM.txt"',
+                        'ownership = "SEEDED"',
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (profile / "files" / "clean.txt").write_text("clean v1\n", encoding="utf-8")
+            (profile / "files" / "custom.txt").write_text("custom v1\n", encoding="utf-8")
+
+            project = Path(temp) / "project"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic,team-seed",
+                "--profile-root",
+                str(custom_root),
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            lock_text = (project / "AI_Context" / "WORKFLOW_LOCK.toml").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("[[seeded_files]]", lock_text)
+
+            (project / "SEED_CUSTOM.txt").write_text("user customized\n", encoding="utf-8")
+            status = _run("status", str(project), "--json")
+            self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+            status_payload = json.loads(status.stdout)
+            self.assertEqual(status_payload["status"], "ok")
+            self.assertEqual(status_payload["seeded_counts"]["customized"], 1)
+            doctor = _run("doctor", str(project), "--json")
+            self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+
+    def test_wizard_can_disable_git_track_workflow(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "wizard-untracked"
+            result = _run(
+                stdin=(
+                    "1\n"
+                    f"{project}\n"
+                    "Untracked Wizard\n"
+                    "1\n"
+                    "y\n"
+                    "n\n"
+                    "y\n"
+                )
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
+            self.assertIn("core:git-ignore-workflow", gitignore)
+            self.assertIn("/AI_Context/", gitignore)
+            self.assertIn(
+                "git_track_workflow = false",
+                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                    encoding="utf-8"
+                ),
+            )
+
+    def test_no_git_track_workflow_ignores_ai_files_and_can_toggle_back(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "untracked"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--no-git-track-workflow",
+                "--git-init",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            payload = json.loads(created.stdout)
+            self.assertFalse(payload["git_track_workflow"])
+
+            git_status = subprocess.run(
+                ["git", "-C", str(project), "status", "--porcelain"],
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                check=True,
+            )
+            tracked_candidates = {
+                line[3:].strip()
+                for line in git_status.stdout.splitlines()
+                if line.strip()
+            }
+            self.assertEqual(tracked_candidates, {".gitignore", "README.md"})
+
+            sync_check = _run("sync", str(project), "--check", "--json")
+            self.assertEqual(sync_check.returncode, 0, sync_check.stdout + sync_check.stderr)
+            self.assertFalse(json.loads(sync_check.stdout)["git_track_workflow"])
+            self.assertEqual(json.loads(sync_check.stdout)["changes"], [])
+
+            toggled = _run(
+                "attach",
+                str(project),
+                "--git-track-workflow",
+                "--allow-dirty",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(toggled.returncode, 0, toggled.stdout + toggled.stderr)
+            self.assertTrue(json.loads(toggled.stdout)["git_track_workflow"])
+            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
+            self.assertNotIn("core:git-ignore-workflow", gitignore)
+            self.assertNotIn("/AGENTS.md", gitignore)
+            self.assertNotIn(
+                "git_track_workflow",
+                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                    encoding="utf-8"
+                ),
+            )
+
+            (profile / "files" / "clean.txt").write_text("clean v2\n", encoding="utf-8")
+            (profile / "files" / "custom.txt").write_text("custom v2\n", encoding="utf-8")
+
+            # Omit --from when invoked from kit repository; preview diff.
+            check = _run(
+                "sync",
+                str(project),
+                "--profile-root",
+                str(custom_root),
+                "--check",
+                "--diff",
+                "--json",
+            )
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            check_payload = json.loads(check.stdout)
+            self.assertIn("SEED_CLEAN.txt", check_payload["seeded_updates"])
+            self.assertIn("SEED_CUSTOM.txt", check_payload["seeded_diverged"])
+            self.assertIn("SEED_CLEAN.txt", check_payload["seeded_diffs"])
+
+            # Default sync --apply does NOT touch SEEDED files.
+            apply_default = _run(
+                "sync",
+                str(project),
+                "--profile-root",
+                str(custom_root),
+                "--apply",
+                "--json",
+            )
+            self.assertEqual(apply_default.returncode, 0, apply_default.stdout + apply_default.stderr)
+            self.assertEqual(
+                (project / "SEED_CLEAN.txt").read_text(encoding="utf-8"),
+                "clean v1\n",
+            )
+
+            # With --update-seeded, unmodified SEEDED updates cleanly while user-edited stays untouched.
+            apply_seeded = _run(
+                "sync",
+                str(project),
+                "--profile-root",
+                str(custom_root),
+                "--apply",
+                "--update-seeded",
+                "--json",
+            )
+            self.assertEqual(apply_seeded.returncode, 0, apply_seeded.stdout + apply_seeded.stderr)
+            self.assertEqual(
+                (project / "SEED_CLEAN.txt").read_text(encoding="utf-8"),
+                "clean v2\n",
+            )
+            self.assertEqual(
+                (project / "SEED_CUSTOM.txt").read_text(encoding="utf-8"),
+                "user customized\n",
+            )
+
+    def test_sync_cleans_obsolete_unmodified_files_and_blocks_modified(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            custom_root = Path(temp) / "custom"
+            profile = custom_root / "team-clean"
+            (profile / "files").mkdir(parents=True)
+            (profile / "blocks").mkdir(parents=True)
+            (profile / "blocks" / "agents.md").write_text("Block v1\n", encoding="utf-8")
+            (profile / "files" / "obsolete.txt").write_text("old kit file\n", encoding="utf-8")
+            profile_toml = profile / "profile.toml"
+            profile_toml.write_text(
+                "\n".join(
+                    [
+                        "schema_version = 1",
+                        'id = "team-clean"',
+                        'version = "1.0.0"',
+                        'display_name = "Team Clean"',
+                        'description = "cleanup test"',
+                        'requires = ["core"]',
+                        "conflicts = []",
+                        "required_paths = []",
+                        "recommended_gates = []",
+                        "[detection]",
+                        "all_paths = []",
+                        "any_paths = []",
+                        "[[actions]]",
+                        'type = "copy_file"',
+                        'source = "files/obsolete.txt"',
+                        'target = "OBSOLETE.txt"',
+                        'ownership = "KIT_OWNED"',
+                        "[[actions]]",
+                        'type = "managed_block"',
+                        'source = "blocks/agents.md"',
+                        'target = "AGENTS.md"',
+                        'block_id = "clean"',
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            project = Path(temp) / "project"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic,team-clean",
+                "--profile-root",
+                str(custom_root),
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            agents_path = project / "AGENTS.md"
+            agents_path.write_text(
+                agents_path.read_text(encoding="utf-8") + "\nUSER KEEP\n",
+                encoding="utf-8",
+            )
+
+            # Remove obsolete KIT_OWNED and MANAGED_BLOCK from profile.
+            profile_toml.write_text(
+                "\n".join(
+                    [
+                        "schema_version = 1",
+                        'id = "team-clean"',
+                        'version = "1.1.0"',
+                        'display_name = "Team Clean"',
+                        'description = "cleanup test"',
+                        'requires = ["core"]',
+                        "conflicts = []",
+                        "required_paths = []",
+                        "recommended_gates = []",
+                        "[detection]",
+                        "all_paths = []",
+                        "any_paths = []",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            # User-modified obsolete file must block.
+            (project / "OBSOLETE.txt").write_text("user edit\n", encoding="utf-8")
+            blocked = _run(
+                "sync",
+                str(project),
+                "--profile-root",
+                str(custom_root),
+                "--apply",
+                "--json",
+            )
+            self.assertEqual(blocked.returncode, 2, blocked.stdout + blocked.stderr)
+            self.assertTrue((project / "OBSOLETE.txt").is_file())
+
+            # Unmodified obsolete file and block are safely cleaned up.
+            (project / "OBSOLETE.txt").write_text("old kit file\n", encoding="utf-8")
+            applied = _run(
+                "sync",
+                str(project),
+                "--profile-root",
+                str(custom_root),
+                "--apply",
+                "--json",
+            )
+            self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+            payload = json.loads(applied.stdout)
+            self.assertIn("OBSOLETE.txt", payload["removals"])
+            self.assertFalse((project / "OBSOLETE.txt").exists())
+            agents_after = agents_path.read_text(encoding="utf-8")
+            self.assertNotIn("team-clean:clean", agents_after)
+            self.assertIn("USER KEEP", agents_after)
+
+    def test_sync_from_project_requires_from_and_delegates_to_kit(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            custom_root = Path(temp) / "custom"
+            profile = self._create_custom_kit(custom_root)
+            project = Path(temp) / "project"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic,team-doc",
+                "--profile-root",
+                str(custom_root),
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            (profile / "files" / "team.txt").write_text("v2\n", encoding="utf-8")
+
+            missing_from = subprocess.run(
+                [sys.executable, str(project / "scripts" / "workflow.py"), "sync", str(project), "--check", "--json"],
+                cwd=project,
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(missing_from.returncode, 2, missing_from.stdout + missing_from.stderr)
+
+            delegated = subprocess.run(
+                [
+                    sys.executable,
+                    str(project / "scripts" / "workflow.py"),
+                    "sync",
+                    str(project),
+                    "--from",
+                    str(_ROOT),
+                    "--profile-root",
+                    str(custom_root),
+                    "--apply",
+                    "--json",
+                ],
+                cwd=project,
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(delegated.returncode, 0, delegated.stdout + delegated.stderr)
+            self.assertEqual((project / "TEAM.txt").read_text(encoding="utf-8"), "v2\n")
+
+    def test_backward_compatible_lock_without_seeded_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "legacy-lock"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            lock_path = project / "AI_Context" / "WORKFLOW_LOCK.toml"
+            raw = lock_path.read_text(encoding="utf-8")
+            head = raw.split("[[seeded_files]]", 1)[0]
+            lock_path.write_text(head, encoding="utf-8")
+
+            status = _run("status", str(project), "--json")
+            self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+            doctor = _run("doctor", str(project), "--json")
+            self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+
+    def test_no_git_track_workflow_ignores_ai_files_and_can_toggle_back(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "untracked"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--no-git-track-workflow",
+                "--git-init",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            payload = json.loads(created.stdout)
+            self.assertFalse(payload["git_track_workflow"])
+
+            git_status = subprocess.run(
+                ["git", "-C", str(project), "status", "--porcelain"],
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                check=True,
+            )
+            tracked_candidates = {
+                line[3:].strip()
+                for line in git_status.stdout.splitlines()
+                if line.strip()
+            }
+            self.assertEqual(
+                tracked_candidates, {".gitattributes", ".gitignore", "README.md"}
+            )
+
+            sync_check = _run("sync", str(project), "--check", "--json")
+            self.assertEqual(sync_check.returncode, 0, sync_check.stdout + sync_check.stderr)
+            self.assertFalse(json.loads(sync_check.stdout)["git_track_workflow"])
+            self.assertEqual(json.loads(sync_check.stdout)["changes"], [])
+
+            toggled = _run(
+                "attach",
+                str(project),
+                "--git-track-workflow",
+                "--allow-dirty",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(toggled.returncode, 0, toggled.stdout + toggled.stderr)
+            self.assertTrue(json.loads(toggled.stdout)["git_track_workflow"])
+            gitignore = (project / ".gitignore").read_text(encoding="utf-8")
+            self.assertNotIn("core:git-ignore-workflow", gitignore)
+            self.assertNotIn("/AGENTS.md", gitignore)
+            self.assertNotIn(
+                "git_track_workflow",
+                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                    encoding="utf-8"
+                ),
+            )
 
 
 if __name__ == "__main__":

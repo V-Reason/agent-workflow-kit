@@ -32,7 +32,7 @@ python scripts/workflow.py attach ../my-game \
   --layers core,generic,unity2d --yes
 ```
 
-新建 Unity 工程仍由 Unity Hub 完成。随后对空工程运行 `attach`，或使用向导的 Unity 选项；v4.0 不伪造 `ProjectSettings`。
+新建 Unity 工程仍由 Unity Hub 完成。随后对空工程运行 `create --layers core,generic,unity2d,unity2d-starter`，或使用向导的 Unity 选项；v4.0 不伪造 `ProjectSettings`。
 
 ## 装配后
 

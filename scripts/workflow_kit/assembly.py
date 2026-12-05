@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import fnmatch
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,10 +15,12 @@ from .lockfile import (
     PROFILE_PATH,
     ManagedFileRecord,
     ProjectProfile,
+    SeededFileRecord,
     WorkflowLock,
     lock_by_key,
     render_lock,
     render_profile,
+    seeded_by_path,
 )
 from .merge import (
     apply_managed_block,
@@ -27,6 +30,7 @@ from .merge import (
     is_sensitive_path,
     merge_json_missing,
     normalize_relpath,
+    remove_managed_block,
     render_placeholders,
     sha256_bytes,
     target_path,
@@ -81,9 +85,17 @@ class AssemblyResult:
     layers: list[dict[str, str]]
     profile_hash: str
     changes: list[str] = field(default_factory=list)
+    additions: list[str] = field(default_factory=list)
+    updates: list[str] = field(default_factory=list)
+    removals: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    seeded_updates: list[str] = field(default_factory=list)
+    seeded_diverged: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     protected: list[str] = field(default_factory=list)
+    diffs: dict[str, str] = field(default_factory=dict)
+    seeded_diffs: dict[str, str] = field(default_factory=dict)
+    git_track_workflow: bool = True
     dry_run: bool = False
 
     @property
@@ -91,7 +103,7 @@ class AssemblyResult:
         return 0 if self.status in {"ok", "dry-run"} else 2
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "status": self.status,
             "project": str(self.project),
             "project_name": self.project_name,
@@ -99,12 +111,23 @@ class AssemblyResult:
             "kit_version": KIT_VERSION,
             "layers": self.layers,
             "profile_hash": self.profile_hash,
+            "git_track_workflow": self.git_track_workflow,
             "changes": self.changes,
+            "additions": self.additions,
+            "updates": self.updates,
+            "removals": self.removals,
             "skipped": self.skipped,
+            "seeded_updates": self.seeded_updates,
+            "seeded_diverged": self.seeded_diverged,
             "conflicts": self.conflicts,
             "protected": self.protected,
             "dry_run": self.dry_run,
         }
+        if self.diffs:
+            payload["diffs"] = self.diffs
+        if self.seeded_diffs:
+            payload["seeded_diffs"] = self.seeded_diffs
+        return payload
 
 
 def _is_text_candidate(path: Path) -> bool:
@@ -144,12 +167,7 @@ def _read_source(
     text = decode_text(data, relative_for_error)
     if not render_templates:
         return data
-    try:
-        rendered = render_placeholders(text, variables)
-    except UsageError:
-        if "{{" not in text:
-            raise
-        raise
+    rendered = render_placeholders(text, variables)
     return rendered.encode("utf-8")
 
 
@@ -248,9 +266,67 @@ def _conflict_report(result: AssemblyResult) -> str:
     return "\n".join(lines)
 
 
+def _unified_diff(relative: str, before: bytes | None, after: bytes | None) -> str:
+    """Render a unified diff between two byte payloads, or note binary files."""
+    if before == after:
+        return ""
+    try:
+        before_lines = (
+            before.decode("utf-8").splitlines(keepends=True)
+            if before is not None
+            else []
+        )
+        after_lines = (
+            after.decode("utf-8").splitlines(keepends=True)
+            if after is not None
+            else []
+        )
+    except UnicodeDecodeError:
+        return f"--- a/{relative}\n+++ b/{relative}\n@@ binary file changed @@\n"
+    fromfile = "/dev/null" if before is None else f"a/{relative}"
+    tofile = "/dev/null" if after is None else f"b/{relative}"
+    return "".join(
+        difflib.unified_diff(before_lines, after_lines, fromfile=fromfile, tofile=tofile)
+    )
+
+
+def _workflow_gitignore_fragment(layer_ids: tuple[str, ...] | list[str]) -> str:
+    """Build .gitignore rules to untrack AI workflow artifacts when requested."""
+    lines = [
+        "# Agent Workflow Kit v4.0：由装配选项关闭 Git 追踪 AI 工作流相关文件",
+        "/AGENTS.md",
+        "/AI_Context/",
+        "/.agents/skills/",
+        "/scripts/workflow.py",
+        "/scripts/workflow_kit/",
+        "/scripts/stage_context.py",
+        "/scripts/validate_handover.py",
+    ]
+    if "unity2d" in layer_ids:
+        lines.extend(
+            [
+                "/Assets/AgentWorkflow/",
+                "/Assets/AgentWorkflow.meta",
+            ]
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _prune_empty_parents(directory: Path, stop_at: Path) -> None:
+    current = directory
+    resolved_stop = stop_at.resolve()
+    while current.resolve() != resolved_stop:
+        try:
+            current.rmdir()
+        except OSError:
+            break
+        current = current.parent
+
+
 def _apply_changes(
     project_root: Path,
     changes: dict[str, bytes],
+    deletions: set[str] | None = None,
 ) -> None:
     created_files: list[Path] = []
     previous: dict[Path, bytes | None] = {}
@@ -262,6 +338,12 @@ def _apply_changes(
             if previous[destination] is None:
                 created_files.append(destination)
             destination.write_bytes(content)
+        for relative in sorted(deletions or ()):
+            destination = target_path(project_root, relative)
+            if destination.is_file():
+                previous.setdefault(destination, destination.read_bytes())
+                destination.unlink()
+                _prune_empty_parents(destination.parent, project_root)
     except Exception:
         for destination, data in reversed(list(previous.items())):
             try:
@@ -269,6 +351,7 @@ def _apply_changes(
                     if destination in created_files and destination.exists():
                         destination.unlink()
                 else:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_bytes(data)
             except OSError:
                 pass
@@ -287,6 +370,9 @@ def assemble_project(
     dry_run: bool = False,
     accept_protected: bool = False,
     allow_dirty: bool = False,
+    update_seeded: bool = False,
+    include_diff: bool = False,
+    git_track_workflow: bool = True,
     old_lock: WorkflowLock | None = None,
 ) -> AssemblyResult:
     kit_root = kit_root.resolve()
@@ -303,9 +389,11 @@ def assemble_project(
     if mode == "attach":
         create_only = [profile.id for profile in layers if profile.create_only]
         if create_only:
+            joined_layers = ",".join(profile.id for profile in layers)
             raise UsageError(
                 "以下 layer 只允许 create，不允许 attach："
                 + ", ".join(create_only)
+                + f"；若为新建空项目，请改用：`workflow.py create <path> --layers {joined_layers}`"
             )
     _validate_profile_detection(project_root, layers, mode)
 
@@ -321,32 +409,59 @@ def assemble_project(
             "目标 Git 工作区有未提交修改；先清理，或显式传入 `--allow-dirty`"
         )
 
-    profile_hash = profile_fingerprint(layers, effective_variables)
+    profile_hash = profile_fingerprint(
+        layers, effective_variables, git_track_workflow=git_track_workflow
+    )
     old_records = lock_by_key(old_lock)
+    old_seeded_records = seeded_by_path(old_lock)
     virtual: dict[str, bytes | None] = {}
     changes: dict[str, bytes] = {}
+    additions: set[str] = set()
+    updates: set[str] = set()
+    deletions: set[str] = set()
     skipped: set[str] = set()
+    seeded_updates: set[str] = set()
+    seeded_diverged: set[str] = set()
+    seeded_expected_bytes: dict[str, bytes] = {}
+    seeded_records: dict[str, SeededFileRecord] = {}
     conflicts: list[str] = []
     protected: list[str] = []
     records: dict[tuple[str, str], dict[str, Any]] = {}
     origins: dict[tuple[str, str], str] = {}
 
-    def current_bytes(relative: str) -> bytes | None:
-        if relative in virtual:
-            return virtual[relative]
-        destination = target_path(project_root, relative)
-        return destination.read_bytes() if destination.is_file() else None
-
-    def set_current(relative: str, content: bytes) -> None:
-        virtual[relative] = content
-        if current_bytes_original(relative) != content:
-            changes[relative] = content
-        else:
-            changes.pop(relative, None)
-
     def current_bytes_original(relative: str) -> bytes | None:
         destination = target_path(project_root, relative)
         return destination.read_bytes() if destination.is_file() else None
+
+    def current_bytes(relative: str) -> bytes | None:
+        if relative in virtual:
+            return virtual[relative]
+        return current_bytes_original(relative)
+
+    def set_current(relative: str, content: bytes) -> None:
+        virtual[relative] = content
+        deletions.discard(relative)
+        original = current_bytes_original(relative)
+        if original != content:
+            changes[relative] = content
+            if original is None:
+                additions.add(relative)
+                updates.discard(relative)
+            else:
+                updates.add(relative)
+                additions.discard(relative)
+        else:
+            changes.pop(relative, None)
+            additions.discard(relative)
+            updates.discard(relative)
+
+    def mark_deleted(relative: str) -> None:
+        virtual[relative] = None
+        changes.pop(relative, None)
+        additions.discard(relative)
+        updates.discard(relative)
+        if current_bytes_original(relative) is not None:
+            deletions.add(relative)
 
     def add_copy_action(
         relative: str,
@@ -366,13 +481,44 @@ def assemble_project(
             return
         origins[key] = action_key
         existing = current_bytes(relative)
-        incoming_hash = sha256_bytes(content)
 
         if ownership == "SEEDED":
-            if existing is not None:
-                skipped.add(relative)
+            content_hash = sha256_bytes(content)
+            if existing is None:
+                set_current(relative, content)
+                seeded_records[relative] = SeededFileRecord(
+                    path=relative, sha256=content_hash, layers=(layer_id,)
+                )
                 return
-            set_current(relative, content)
+            if existing == content:
+                skipped.add(relative)
+                seeded_records[relative] = SeededFileRecord(
+                    path=relative, sha256=content_hash, layers=(layer_id,)
+                )
+                return
+            old_seeded = old_seeded_records.get(relative)
+            if old_seeded is not None and sha256_bytes(existing) == old_seeded.sha256:
+                if update_seeded:
+                    set_current(relative, content)
+                    seeded_records[relative] = SeededFileRecord(
+                        path=relative, sha256=content_hash, layers=(layer_id,)
+                    )
+                else:
+                    skipped.add(relative)
+                    seeded_updates.add(relative)
+                    seeded_expected_bytes[relative] = content
+                    seeded_records[relative] = SeededFileRecord(
+                        path=relative, sha256=old_seeded.sha256, layers=(layer_id,)
+                    )
+                return
+            skipped.add(relative)
+            if old_lock is not None:
+                seeded_diverged.add(relative)
+                seeded_expected_bytes[relative] = content
+            if old_seeded is not None:
+                seeded_records[relative] = SeededFileRecord(
+                    path=relative, sha256=old_seeded.sha256, layers=(layer_id,)
+                )
             return
 
         if ownership == "MERGED_CONFIG" and existing is not None:
@@ -401,6 +547,60 @@ def assemble_project(
             "ownership": ownership,
             "layers": {layer_id},
             "block_id": None,
+        }
+
+    def apply_managed_block_entry(
+        target_base: str,
+        block_id: str,
+        fragment: str,
+        layer_id: str,
+        action_key: str,
+    ) -> None:
+        key = (target_base, block_id)
+        origins.setdefault(key, action_key)
+        existing = current_bytes(target_base)
+        existing_text = (
+            decode_text(existing, target_base) if existing is not None else None
+        )
+        if (
+            old_lock is not None
+            and existing_text is not None
+            and key in old_records
+            and old_records[key].block_id
+        ):
+            try:
+                current_fragment = extract_managed_block(
+                    existing_text, target_base, block_id
+                )
+            except UsageError as exc:
+                conflicts.append(str(exc))
+                return
+            if (
+                current_fragment is None
+                or sha256_bytes(current_fragment.encode("utf-8"))
+                != old_records[key].fragment_sha256
+            ):
+                conflicts.append(
+                    f"{target_base}: 托管块 {block_id} 已被用户修改或缺失"
+                )
+                return
+        try:
+            merged_text = apply_managed_block(
+                existing_text, target_base, block_id, fragment
+            )
+        except UsageError as exc:
+            conflicts.append(str(exc))
+            return
+        rendered = merged_text.encode("utf-8")
+        if existing == rendered:
+            skipped.add(target_base)
+        else:
+            set_current(target_base, rendered)
+        records[key] = {
+            "path": target_base,
+            "ownership": "MANAGED_BLOCK",
+            "layers": {layer_id},
+            "block_id": block_id,
         }
 
     for profile in layers:
@@ -474,55 +674,22 @@ def assemble_project(
                     source.name,
                 )
                 block_id = f"{profile.id}:{action['block_id']}"
-                key = (target_base, block_id)
-                origins.setdefault(key, action_key)
-                existing = current_bytes(target_base)
-                existing_text = (
-                    decode_text(existing, target_base) if existing is not None else None
+                apply_managed_block_entry(
+                    target_base, block_id, fragment, profile.id, action_key
                 )
-                if (
-                    old_lock is not None
-                    and existing_text is not None
-                    and key in old_records
-                    and old_records[key].block_id
-                ):
-                    try:
-                        current_fragment = extract_managed_block(
-                            existing_text, target_base, block_id
-                        )
-                    except UsageError as exc:
-                        conflicts.append(str(exc))
-                        continue
-                    if (
-                        current_fragment is None
-                        or sha256_bytes(current_fragment.encode("utf-8"))
-                        != old_records[key].fragment_sha256
-                    ):
-                        conflicts.append(
-                            f"{target_base}: 托管块 {block_id} 已被用户修改或缺失"
-                        )
-                        continue
-                try:
-                    merged_text = apply_managed_block(
-                        existing_text, target_base, block_id, fragment
-                    )
-                except UsageError as exc:
-                    conflicts.append(str(exc))
-                    continue
-                rendered = merged_text.encode("utf-8")
-                if existing == rendered:
-                    skipped.add(target_base)
-                else:
-                    set_current(target_base, rendered)
-                records[key] = {
-                    "path": target_base,
-                    "ownership": "MANAGED_BLOCK",
-                    "layers": {profile.id},
-                    "block_id": block_id,
-                }
                 continue
 
             raise UsageError(f"未实现 action type：{action_type}")
+
+    if not git_track_workflow:
+        ordered_layer_ids = [profile.id for profile in layers]
+        apply_managed_block_entry(
+            ".gitignore",
+            "core:git-ignore-workflow",
+            _workflow_gitignore_fragment(ordered_layer_ids),
+            "core",
+            "core:managed_block:.gitignore:git-ignore-workflow",
+        )
 
     def required_exists(relative: str) -> bool:
         relative = relative.replace("\\", "/").rstrip("/")
@@ -537,6 +704,45 @@ def assemble_project(
             for path, content in virtual.items()
         )
 
+    # Safely clean up obsolete managed items before final lock hashing.
+    if old_lock is not None:
+        new_keys = set(records.keys())
+        for key, old_record in sorted(old_records.items()):
+            if key in new_keys:
+                continue
+            existing = current_bytes(old_record.path)
+            if existing is None:
+                continue
+            if old_record.ownership == "KIT_OWNED":
+                if sha256_bytes(existing) == old_record.sha256:
+                    mark_deleted(old_record.path)
+                else:
+                    conflicts.append(
+                        f"{old_record.path}: 新 profile 不再管理该路径且本地已修改；请人工审阅并移除"
+                    )
+            elif old_record.ownership == "MANAGED_BLOCK" and old_record.block_id:
+                existing_text = decode_text(existing, old_record.path)
+                try:
+                    current_fragment = extract_managed_block(
+                        existing_text, old_record.path, old_record.block_id
+                    )
+                except UsageError as exc:
+                    conflicts.append(str(exc))
+                    continue
+                if (
+                    current_fragment is None
+                    or sha256_bytes(current_fragment.encode("utf-8"))
+                    != old_record.fragment_sha256
+                ):
+                    conflicts.append(
+                        f"{old_record.path}: 废弃托管块 {old_record.block_id} 已被用户修改或缺失"
+                    )
+                    continue
+                updated_text = remove_managed_block(
+                    existing_text, old_record.path, old_record.block_id
+                )
+                set_current(old_record.path, updated_text.encode("utf-8"))
+
     for profile in layers:
         for required in profile.required_paths:
             if not required_exists(required):
@@ -550,21 +756,18 @@ def assemble_project(
             name=project_name,
             layers=tuple(profile.id for profile in layers),
             variables=effective_variables,
+            git_track_workflow=git_track_workflow,
         )
     ).encode("utf-8")
-    if mode in {"create", "attach"}:
-        existing_profile = (
-            profile_file_path.read_bytes() if profile_file_path.is_file() else None
+    existing_profile = (
+        profile_file_path.read_bytes() if profile_file_path.is_file() else None
+    )
+    if existing_profile is not None and existing_profile != desired_profile and old_lock is None:
+        conflicts.append(
+            f"{PROFILE_PATH}: 已经存在且不同于本次装配配置"
         )
-        if existing_profile is not None and existing_profile != desired_profile:
-            if old_lock is None:
-                conflicts.append(
-                    f"{PROFILE_PATH}: 已经存在且不同于本次装配配置"
-                )
-        else:
-            virtual[PROFILE_PATH] = desired_profile
-            if existing_profile != desired_profile:
-                changes[PROFILE_PATH] = desired_profile
+    elif existing_profile != desired_profile:
+        set_current(PROFILE_PATH, desired_profile)
 
     final_records: list[ManagedFileRecord] = []
     for key, record in sorted(records.items()):
@@ -614,16 +817,6 @@ def assemble_project(
         for record in final_records
     ]
 
-    if old_lock is not None:
-        new_keys = {(record.path, record.block_id or "") for record in final_records}
-        for key, record in sorted(old_records.items()):
-            if key in new_keys:
-                continue
-            if target_path(project_root, record.path).exists():
-                conflicts.append(
-                    f"{record.path}: 新 profile 不再管理该路径；请人工审阅并移除"
-                )
-
     lock = WorkflowLock(
         kit_version=KIT_VERSION,
         workflow_version=WORKFLOW_VERSION,
@@ -634,17 +827,39 @@ def assemble_project(
             f"{profile.id}@{profile.version}" for profile in layers
         ),
         files=tuple(final_records),
+        seeded_files=tuple(
+            seeded_records[path] for path in sorted(seeded_records)
+        ),
     )
     if not conflicts:
         desired_lock = render_lock(lock).encode("utf-8")
-        existing_lock = (
-            (project_root / LOCK_PATH).read_bytes()
-            if (project_root / LOCK_PATH).is_file()
-            else None
-        )
+        existing_lock = current_bytes_original(LOCK_PATH)
         if existing_lock != desired_lock:
-            changes[LOCK_PATH] = desired_lock
+            set_current(LOCK_PATH, desired_lock)
 
+    diffs: dict[str, str] = {}
+    seeded_diffs: dict[str, str] = {}
+    if include_diff:
+        for relative, new_content in sorted(changes.items()):
+            rendered_diff = _unified_diff(
+                relative, current_bytes_original(relative), new_content
+            )
+            if rendered_diff:
+                diffs[relative] = rendered_diff
+        for relative in sorted(deletions):
+            rendered_diff = _unified_diff(
+                relative, current_bytes_original(relative), None
+            )
+            if rendered_diff:
+                diffs[relative] = rendered_diff
+        for relative, upstream in sorted(seeded_expected_bytes.items()):
+            rendered_diff = _unified_diff(
+                relative, current_bytes_original(relative), upstream
+            )
+            if rendered_diff:
+                seeded_diffs[relative] = rendered_diff
+
+    all_changes = sorted(set(changes) | deletions)
     result = AssemblyResult(
         status="blocked" if conflicts or protected else ("dry-run" if dry_run else "ok"),
         project=project_root,
@@ -654,17 +869,25 @@ def assemble_project(
             for profile in layers
         ],
         profile_hash=profile_hash,
-        changes=sorted(changes),
+        changes=all_changes,
+        additions=sorted(additions),
+        updates=sorted(updates),
+        removals=sorted(deletions),
         skipped=sorted(skipped),
+        seeded_updates=sorted(seeded_updates),
+        seeded_diverged=sorted(seeded_diverged),
         conflicts=sorted(set(conflicts)),
         protected=sorted(set(protected)),
+        diffs=diffs,
+        seeded_diffs=seeded_diffs,
+        git_track_workflow=git_track_workflow,
         dry_run=dry_run,
     )
     if result.status == "blocked" or dry_run:
         return result
 
     project_root.mkdir(parents=True, exist_ok=True)
-    _apply_changes(project_root, changes)
+    _apply_changes(project_root, changes, deletions)
     return result
 
 

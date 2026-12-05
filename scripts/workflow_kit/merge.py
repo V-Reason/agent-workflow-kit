@@ -128,6 +128,27 @@ def apply_managed_block(
     return existing[:start] + block + existing[stop:]
 
 
+def remove_managed_block(
+    existing: str,
+    relative: str,
+    marker: str,
+) -> str:
+    """Remove a managed block cleanly while preserving surrounding user content."""
+    normalized = existing.replace("\r\n", "\n").replace("\r", "\n")
+    fragment = extract_managed_block(normalized, relative, marker)
+    if fragment is None:
+        return normalized
+    begin, end = marker_lines(relative, marker)
+    start = normalized.index(begin)
+    stop = normalized.index(end) + len(end)
+    before = normalized[:start].rstrip("\n")
+    after = normalized[stop:].lstrip("\n")
+    if before and after:
+        return f"{before}\n\n{after.rstrip()}\n"
+    combined = (before or after).strip("\n")
+    return f"{combined}\n" if combined else ""
+
+
 def render_placeholders(text: str, variables: dict[str, str]) -> str:
     pattern = re.compile(r"\{\{([a-z][a-z0-9_]*)\}\}")
     missing: set[str] = set()

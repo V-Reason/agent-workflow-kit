@@ -29,6 +29,7 @@ class ProjectProfile:
     name: str
     layers: tuple[str, ...]
     variables: dict[str, str] = field(default_factory=dict)
+    git_track_workflow: bool = True
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,15 @@ class ManagedFileRecord:
 
 
 @dataclass(frozen=True)
+class SeededFileRecord:
+    """Initial baseline record for a SEEDED template file."""
+
+    path: str
+    sha256: str
+    layers: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class WorkflowLock:
     kit_version: str
     workflow_version: str
@@ -50,6 +60,7 @@ class WorkflowLock:
     layers: tuple[str, ...]
     layer_versions: tuple[str, ...]
     files: tuple[ManagedFileRecord, ...]
+    seeded_files: tuple[SeededFileRecord, ...] = ()
 
 
 def render_profile(profile: ProjectProfile) -> str:
@@ -58,9 +69,15 @@ def render_profile(profile: ProjectProfile) -> str:
         f"workflow_version = {_toml_string(WORKFLOW_VERSION)}",
         f"name = {_toml_string(profile.name)}",
         f"layers = {_toml_array(list(profile.layers))}",
-        "",
-        "[parameters]",
     ]
+    if not profile.git_track_workflow:
+        lines.append("git_track_workflow = false")
+    lines.extend(
+        [
+            "",
+            "[parameters]",
+        ]
+    )
     if profile.variables:
         lines.extend(
             f"{key} = {_toml_string(value)}"
@@ -93,6 +110,12 @@ def render_lock(lock: WorkflowLock) -> str:
             lines.append(f"block_id = {_toml_string(record.block_id)}")
         lines.append(f"layers = {_toml_array(list(record.layers))}")
         lines.append("")
+    for seeded in sorted(lock.seeded_files, key=lambda item: item.path):
+        lines.append("[[seeded_files]]")
+        lines.append(f"path = {_toml_string(seeded.path)}")
+        lines.append(f"sha256 = {_toml_string(seeded.sha256)}")
+        lines.append(f"layers = {_toml_array(list(seeded.layers))}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -113,17 +136,25 @@ def read_profile(project_root: Path) -> ProjectProfile:
         )
     name = data.get("name")
     layers = data.get("layers")
+    git_track_workflow = data.get("git_track_workflow", True)
     parameters = data.get("parameters", {})
     if not isinstance(name, str) or not name.strip():
         raise UsageError("WORKFLOW_PROFILE.toml name 必须是非空字符串")
     if not isinstance(layers, list) or not all(isinstance(item, str) for item in layers):
         raise UsageError("WORKFLOW_PROFILE.toml layers 必须是字符串数组")
+    if not isinstance(git_track_workflow, bool):
+        raise UsageError("WORKFLOW_PROFILE.toml git_track_workflow 必须是布尔值")
     if not isinstance(parameters, dict) or not all(
         isinstance(key, str) and isinstance(value, str)
         for key, value in parameters.items()
     ):
         raise UsageError("WORKFLOW_PROFILE.toml parameters 必须是字符串键值表")
-    return ProjectProfile(name=name, layers=tuple(layers), variables=dict(parameters))
+    return ProjectProfile(
+        name=name,
+        layers=tuple(layers),
+        variables=dict(parameters),
+        git_track_workflow=git_track_workflow,
+    )
 
 
 def read_lock(project_root: Path) -> WorkflowLock:
@@ -170,6 +201,17 @@ def read_lock(project_root: Path) -> WorkflowLock:
                 layers=tuple(str(value) for value in item.get("layers", [])),
             )
         )
+    seeded_files: list[SeededFileRecord] = []
+    for item in data.get("seeded_files", []):
+        if not isinstance(item, dict):
+            raise UsageError("WORKFLOW_LOCK.toml seeded_files 项必须是表")
+        seeded_files.append(
+            SeededFileRecord(
+                path=str(item["path"]),
+                sha256=str(item["sha256"]),
+                layers=tuple(str(value) for value in item.get("layers", [])),
+            )
+        )
     return WorkflowLock(
         kit_version=str(data.get("kit_version", "")),
         workflow_version=str(data.get("workflow_version", "")),
@@ -178,6 +220,7 @@ def read_lock(project_root: Path) -> WorkflowLock:
         layers=tuple(layers),
         layer_versions=tuple(layer_versions),
         files=tuple(files),
+        seeded_files=tuple(seeded_files),
     )
 
 
@@ -190,6 +233,13 @@ def lock_by_key(lock: WorkflowLock | None) -> dict[tuple[str, str], ManagedFileR
     }
 
 
+def seeded_by_path(lock: WorkflowLock | None) -> dict[str, SeededFileRecord]:
+    """Return seeded baseline records indexed by normalized relative path."""
+    if lock is None:
+        return {}
+    return {record.path: record for record in lock.seeded_files}
+
+
 def lock_to_dict(lock: WorkflowLock) -> dict[str, Any]:
     return {
         "kit_version": lock.kit_version,
@@ -199,4 +249,5 @@ def lock_to_dict(lock: WorkflowLock) -> dict[str, Any]:
         "layers": list(lock.layers),
         "layer_versions": list(lock.layer_versions),
         "files": [record.__dict__ for record in lock.files],
+        "seeded_files": [record.__dict__ for record in lock.seeded_files],
     }

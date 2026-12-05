@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ from . import KIT_VERSION, PROFILE_SCHEMA_VERSION, WORKFLOW_VERSION
 from .assembly import AssemblyResult, assemble_project, write_conflict_report
 from .errors import DoctorError, UsageError, WorkflowError
 from .lockfile import PROFILE_PATH, read_lock, read_profile
-from .profile import discover_profiles, load_profile
+from .profile import discover_profiles, expand_layers, load_profile
 from .status import doctor_project, project_status
 
 
@@ -68,6 +69,14 @@ def _emit(payload: dict[str, Any], as_json: bool) -> None:
             f"clean={counts['clean']} modified={counts['modified']} "
             f"missing={counts['missing']} invalid={counts['invalid']}"
         )
+        seeded_counts = payload.get("seeded_counts")
+        if seeded_counts and sum(seeded_counts.values()) > 0:
+            print(
+                "模板基线（SEEDED）："
+                f"clean={seeded_counts['clean']} "
+                f"customized={seeded_counts['customized']} "
+                f"missing={seeded_counts['missing']}"
+            )
         for item in payload["files"]:
             if item["state"] != "clean":
                 print(f"  - {item['state']}: {item['path']}")
@@ -90,12 +99,48 @@ def _emit(payload: dict[str, Any], as_json: bool) -> None:
                     item.get("label", item.get("id", "")) for item in payload["layers"]
                 )
             )
-        if payload.get("changes"):
+        if payload.get("git_track_workflow") is False:
+            print("Git 追踪工作流文件：否（已由 .gitignore 忽略）")
+        additions = payload.get("additions") or []
+        updates = payload.get("updates") or []
+        removals = payload.get("removals") or []
+        if additions or updates or removals:
+            if additions:
+                print("计划/已新增：")
+                for path in additions:
+                    print(f"  + {path}")
+            if updates:
+                print("计划/已更新：")
+                for path in updates:
+                    print(f"  ~ {path}")
+            if removals:
+                print("计划/已安全清理：")
+                for path in removals:
+                    print(f"  - {path}")
+        elif payload.get("changes"):
             print("计划/已写入：")
             for path in payload["changes"]:
                 print(f"  - {path}")
+        elif payload.get("status") in {"ok", "dry-run"} and not payload.get("seeded_updates"):
+            print("已是最新（无需写入）。")
         if payload.get("skipped"):
             print(f"已存在并保留：{len(payload['skipped'])} 个文件")
+        if payload.get("seeded_updates"):
+            print("可安全更新的 SEEDED 模板（本地未修改，追加 `--update-seeded` 可同步）：")
+            for path in payload["seeded_updates"]:
+                print(f"  * {path}")
+        if payload.get("seeded_diverged"):
+            print("上游有更新但本地已修改的 SEEDED 模板（已跳过，请人工对照）：")
+            for path in payload["seeded_diverged"]:
+                print(f"  ! {path}")
+        if payload.get("diffs"):
+            print("差异预览（--diff）：")
+            for diff_text in payload["diffs"].values():
+                print(diff_text, end="" if diff_text.endswith("\n") else "\n")
+        if payload.get("seeded_diffs"):
+            print("SEEDED 上游差异预览：")
+            for diff_text in payload["seeded_diffs"].values():
+                print(diff_text, end="" if diff_text.endswith("\n") else "\n")
         if payload.get("dry_run"):
             print("DRY RUN：未写入任何文件")
         for conflict in payload.get("conflicts", []):
@@ -106,9 +151,28 @@ def _emit(payload: dict[str, Any], as_json: bool) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def _detect_default_attach_layers(
+    project: Path,
+    extra_roots: tuple[Path, ...],
+) -> list[str]:
+    registry = discover_profiles(_kit_root(), extra_roots)
+    layers = ["core", "generic"]
+    for profile_id in ("python", "unity2d"):
+        profile = registry.profiles.get(profile_id)
+        if profile is not None and profile.detects(project):
+            layers.append(profile_id)
+    return layers
+
+
 def _assemble_command(args: argparse.Namespace, mode: str) -> int:
     if args.json and not args.yes and not args.dry_run:
         raise UsageError("--json 装配输出必须配合 --yes 或 --dry-run")
+    add_layers = _split_layers(getattr(args, "add_layers", None))
+    if mode == "create" and add_layers:
+        raise UsageError("--add-layers 仅可用于 attach 模式")
+    if add_layers and args.layers:
+        raise UsageError("--layers 与 --add-layers 不能同时使用")
+
     project = Path(args.path).expanduser().resolve()
     if mode == "create" and project.exists():
         if not project.is_dir():
@@ -134,27 +198,39 @@ def _assemble_command(args: argparse.Namespace, mode: str) -> int:
         old_lock = read_lock(project)
 
     layers = _split_layers(args.layers)
-    if not layers:
+    if add_layers:
+        if old_profile is None:
+            raise UsageError("项目尚未装配 v4.0，请直接使用 --layers 执行 attach")
+        registry = discover_profiles(_kit_root(), extra_roots)
+        requested_new = expand_layers(add_layers, registry)
+        create_only_added = [profile.id for profile in requested_new if profile.create_only]
+        if create_only_added:
+            raise UsageError(
+                "--add-layers 不支持 create_only starter layer："
+                + ", ".join(create_only_added)
+            )
+        combined = list(old_profile.layers)
+        for layer_id in add_layers:
+            if layer_id not in combined:
+                combined.append(layer_id)
+        layers = [profile.id for profile in expand_layers(combined, registry)]
+    elif not layers:
         if old_profile is not None:
             layers = list(old_profile.layers)
         elif mode == "create":
             layers = ["core", "generic"]
         else:
-            registry = discover_profiles(_kit_root(), extra_roots)
-            layers = ["core", "generic"]
-            for profile_id in ("python", "unity2d"):
-                profile = registry.profiles.get(profile_id)
-                if profile is not None and profile.detects(project):
-                    layers.append(profile_id)
+            layers = _detect_default_attach_layers(project, extra_roots)
+
     if (
         old_lock is not None
         and old_lock.workflow_version == WORKFLOW_VERSION
         and old_profile is not None
     ):
-        if tuple(layers) != tuple(old_profile.layers):
+        if not add_layers and tuple(layers) != tuple(old_profile.layers):
             raise UsageError(
                 "项目已经装配 v4.0，重复 attach 必须保持相同 layers；"
-                "修改 layers 需要显式重建项目配置"
+                "如需增量追加技术层请使用 `--add-layers`"
             )
         if args.name and args.name != old_profile.name:
             raise UsageError(
@@ -165,17 +241,30 @@ def _assemble_command(args: argparse.Namespace, mode: str) -> int:
     if args.git_init and shutil.which("git") is None:
         raise UsageError("请求了 --git-init，但找不到 git")
 
+    parsed_variables = _parse_variables(args.variable)
+    effective_variables = (
+        {**old_profile.variables, **parsed_variables}
+        if old_profile is not None
+        else parsed_variables
+    )
+    git_track_workflow = (
+        args.git_track_workflow
+        if args.git_track_workflow is not None
+        else (old_profile.git_track_workflow if old_profile is not None else True)
+    )
+
     result = assemble_project(
         kit_root=_kit_root(),
         project_root=project,
         layer_ids=layers,
         name=args.name or (old_profile.name if old_profile else None),
-        variables=_parse_variables(args.variable),
+        variables=effective_variables,
         extra_profile_roots=extra_roots,
         mode=mode,
         dry_run=args.dry_run or not args.yes,
         accept_protected=args.accept_protected,
         allow_dirty=args.allow_dirty,
+        git_track_workflow=git_track_workflow,
         old_lock=old_lock,
     )
     if result.status == "blocked":
@@ -197,12 +286,13 @@ def _assemble_command(args: argparse.Namespace, mode: str) -> int:
             project_root=project,
             layer_ids=layers,
             name=args.name or (old_profile.name if old_profile else None),
-            variables=_parse_variables(args.variable),
+            variables=effective_variables,
             extra_profile_roots=extra_roots,
             mode=mode,
             dry_run=False,
             accept_protected=args.accept_protected,
             allow_dirty=args.allow_dirty,
+            git_track_workflow=git_track_workflow,
             old_lock=old_lock,
         )
 
@@ -254,13 +344,71 @@ def _doctor_command(args: argparse.Namespace) -> int:
     return 0 if payload["status"] in {"ok", "warn"} else 1
 
 
+def _resolve_kit_root(from_kit: str | None) -> Path:
+    if from_kit:
+        kit_root = Path(from_kit).expanduser().resolve()
+        if not (kit_root / "profiles").is_dir():
+            raise UsageError(f"--from 不是有效的 kit 根：{kit_root}")
+        return kit_root
+    local_root = _kit_root().resolve()
+    if (local_root / "profiles").is_dir() and (local_root / "skills").is_dir():
+        return local_root
+    raise UsageError("当前工作流脚本不在 kit 根目录内，请显式传入 --from <kit-root>")
+
+
+def _delegate_sync_to_kit(kit_root: Path, project: Path, args: argparse.Namespace) -> int:
+    target_script = (kit_root / "scripts" / "workflow.py").resolve()
+    command = [
+        sys.executable,
+        str(target_script),
+        "sync",
+        str(project),
+        "--from",
+        str(kit_root),
+        "--apply" if args.apply else "--check",
+    ]
+    for root in args.profile_root:
+        command.extend(["--profile-root", str(root)])
+    if args.allow_dirty:
+        command.append("--allow-dirty")
+    if args.accept_protected:
+        command.append("--accept-protected")
+    if args.update_seeded:
+        command.append("--update-seeded")
+    if args.diff:
+        command.append("--diff")
+    if args.json:
+        command.append("--json")
+    env = os.environ.copy()
+    env["AWK_SYNC_DELEGATED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    completed = subprocess.run(
+        command,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    if completed.stdout:
+        print(completed.stdout, end="")
+    if completed.stderr:
+        print(completed.stderr, file=sys.stderr, end="")
+    return completed.returncode
+
+
 def _sync_command(args: argparse.Namespace) -> int:
     project = Path(args.path).expanduser().resolve()
+    kit_root = _resolve_kit_root(args.from_kit)
+    if (
+        kit_root != _kit_root().resolve()
+        and (kit_root / "scripts" / "workflow.py").is_file()
+        and os.environ.get("AWK_SYNC_DELEGATED") != "1"
+    ):
+        return _delegate_sync_to_kit(kit_root, project, args)
+
     profile = read_profile(project)
     old_lock = read_lock(project)
-    kit_root = Path(args.from_kit).expanduser().resolve()
-    if not (kit_root / "profiles").is_dir():
-        raise UsageError(f"--from 不是有效的 kit 根：{kit_root}")
     extra_roots = tuple(Path(path).expanduser().resolve() for path in args.profile_root)
     result = assemble_project(
         kit_root=kit_root,
@@ -273,6 +421,9 @@ def _sync_command(args: argparse.Namespace) -> int:
         dry_run=args.check,
         accept_protected=args.accept_protected,
         allow_dirty=args.allow_dirty,
+        update_seeded=args.update_seeded,
+        include_diff=args.diff,
+        git_track_workflow=profile.git_track_workflow,
         old_lock=old_lock,
     )
     if result.status == "blocked":
@@ -287,9 +438,14 @@ def _sync_command(args: argparse.Namespace) -> int:
 
 def _profile_command(args: argparse.Namespace) -> int:
     if args.profile_action == "list":
+        extra_roots = tuple(Path(path).expanduser().resolve() for path in args.profile_root)
+        if not (_kit_root() / "profiles").is_dir() and not extra_roots:
+            raise UsageError(
+                "当前目录不含内置 profiles/；请从套件仓库运行，或传入 --profile-root <dir>"
+            )
         registry = discover_profiles(
             _kit_root(),
-            tuple(Path(path).expanduser().resolve() for path in args.profile_root),
+            extra_roots,
         )
         payload = {
             "status": "ok",
@@ -369,8 +525,32 @@ def _wizard() -> int:
     path = input("项目路径：").strip()
     if not path:
         raise UsageError("项目路径不能为空")
+    project_path = Path(path).expanduser().resolve()
     if action == "2":
         argv = ["attach", path]
+        default_track = True
+        if (project_path / PROFILE_PATH).is_file():
+            existing_profile = read_profile(project_path)
+            default_track = existing_profile.git_track_workflow
+            print(f"检测到已装配层：{', '.join(existing_profile.layers)}")
+            added = input("如需追加非 starter layer（逗号分隔，回车跳过）：").strip()
+            if added:
+                argv.extend(["--add-layers", added])
+        elif project_path.is_dir():
+            detected = _detect_default_attach_layers(project_path, ())
+            chosen = input(
+                f"检测到推荐装配层 [{','.join(detected)}]（回车确认，或输入逗号分隔 layers）："
+            ).strip()
+            if chosen:
+                argv.extend(["--layers", chosen])
+        track_hint = "[Y/n]" if default_track else "[y/N]"
+        track_answer = input(f"让 AI 工作流相关文件被 Git 追踪？{track_hint} ").strip().lower()
+        track_enabled = (
+            default_track if not track_answer else track_answer in {"y", "yes"}
+        )
+        argv.append(
+            "--git-track-workflow" if track_enabled else "--no-git-track-workflow"
+        )
         if input("若 Git 工作区已有未提交修改，是否允许继续？[y/N] ").strip().lower() in {
             "y",
             "yes",
@@ -382,7 +562,7 @@ def _wizard() -> int:
         }:
             argv.append("--accept-protected")
         return _assemble_command(_build_parser().parse_args(argv), "attach")
-    name = input(f"项目名称 [{Path(path).name}]：").strip() or Path(path).name
+    name = input(f"项目名称 [{project_path.name}]：").strip() or project_path.name
     kind = input("1. 通用  2. Python starter  3. Unity 空项目 [1]: ").strip() or "1"
     layers = {
         "1": "core,generic",
@@ -399,12 +579,43 @@ def _wizard() -> int:
         "yes",
     }:
         argv.append("--install-python-deps")
+    track_answer = input("让 AI 工作流相关文件被 Git 追踪？[Y/n] ").strip().lower()
+    git_track_workflow = track_answer not in {"n", "no"}
+    if not git_track_workflow:
+        argv.append("--no-git-track-workflow")
+    if kind == "3":
+        preview = assemble_project(
+            kit_root=_kit_root(),
+            project_root=project_path,
+            layer_ids=_split_layers([layers]),
+            name=name,
+            variables={},
+            mode="create",
+            dry_run=True,
+            accept_protected=False,
+            git_track_workflow=git_track_workflow,
+        )
+        if preview.protected and not preview.conflicts:
+            print("检测到受保护配置需要追加缺失项：")
+            for item in preview.protected:
+                print(f"  - {item}")
+            if input("是否允许更新以上受保护配置？[y/N] ").strip().lower() in {
+                "y",
+                "yes",
+            }:
+                argv.append("--accept-protected")
     return _assemble_command(_build_parser().parse_args(argv), "create")
 
 
-def _add_assembly_options(parser: argparse.ArgumentParser) -> None:
+def _add_assembly_options(parser: argparse.ArgumentParser, *, allow_add_layers: bool = False) -> None:
     parser.add_argument("path")
     parser.add_argument("--layers", action="append", help="逗号分隔或重复传入的 layer")
+    if allow_add_layers:
+        parser.add_argument(
+            "--add-layers",
+            action="append",
+            help="在已装配项目上增量追加非 starter layer（逗号分隔或重复传入）",
+        )
     parser.add_argument("--name")
     parser.add_argument("--variable", action="append", help="模板变量 key=value")
     parser.add_argument("--profile-root", action="append", default=[])
@@ -415,6 +626,12 @@ def _add_assembly_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--accept-protected", action="store_true")
     parser.add_argument("--git-init", action="store_true")
     parser.add_argument("--install-python-deps", action="store_true")
+    parser.add_argument(
+        "--git-track-workflow",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="是否让 AI 工作流相关文件被 Git 追踪（默认追踪；--no-git-track-workflow 则写入 .gitignore 忽略）",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -426,10 +643,10 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
 
     create = subparsers.add_parser("create", help="创建新项目或空 Unity 项目")
-    _add_assembly_options(create)
+    _add_assembly_options(create, allow_add_layers=False)
 
     attach = subparsers.add_parser("attach", help="装配现有项目")
-    _add_assembly_options(attach)
+    _add_assembly_options(attach, allow_add_layers=True)
 
     status = subparsers.add_parser("status", help="读取 workflow 状态")
     status.add_argument("path")
@@ -441,13 +658,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sync = subparsers.add_parser("sync", help="检查或应用 kit 托管更新")
     sync.add_argument("path")
-    sync.add_argument("--from", dest="from_kit", required=True)
+    sync.add_argument("--from", dest="from_kit", required=False)
     action = sync.add_mutually_exclusive_group()
     action.add_argument("--check", action="store_true")
     action.add_argument("--apply", action="store_true")
     sync.add_argument("--profile-root", action="append", default=[])
     sync.add_argument("--allow-dirty", action="store_true")
     sync.add_argument("--accept-protected", action="store_true")
+    sync.add_argument("--update-seeded", action="store_true")
+    sync.add_argument("--diff", action="store_true")
     sync.add_argument("--json", action="store_true")
 
     profile = subparsers.add_parser("profile", help="管理声明式 profile")

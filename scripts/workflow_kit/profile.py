@@ -306,12 +306,16 @@ def expand_layers(
 def profile_fingerprint(
     layers: list[Profile],
     variables: dict[str, str],
+    *,
+    git_track_workflow: bool = True,
 ) -> str:
-    payload = {
+    payload: dict[str, Any] = {
         "workflow_version": WORKFLOW_VERSION,
         "layers": [profile.canonical() for profile in layers],
         "variables": dict(sorted(variables.items())),
     }
+    if not git_track_workflow:
+        payload["git_track_workflow"] = False
     encoded = json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")

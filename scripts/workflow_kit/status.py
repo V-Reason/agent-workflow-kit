@@ -7,7 +7,7 @@ from typing import Any
 
 from . import KIT_VERSION, WORKFLOW_VERSION
 from .errors import DoctorError, UsageError
-from .lockfile import ManagedFileRecord, read_lock, read_profile
+from .lockfile import ManagedFileRecord, SeededFileRecord, read_lock, read_profile
 from .merge import extract_managed_block, sha256_bytes, target_path
 
 _EXPECTED_SKILLS = {
@@ -45,6 +45,16 @@ def _managed_record_state(project_root: Path, record: ManagedFileRecord) -> str:
     return "modified"
 
 
+def _seeded_record_state(project_root: Path, record: SeededFileRecord) -> str:
+    """Inspect a tracked SEEDED file without treating user edits as drift."""
+    path = target_path(project_root, record.path)
+    if not path.is_file():
+        return "missing"
+    if sha256_bytes(path.read_bytes()) == record.sha256:
+        return "clean"
+    return "customized"
+
+
 def project_status(project_root: Path) -> dict[str, Any]:
     project_root = project_root.resolve()
     profile = read_profile(project_root)
@@ -71,6 +81,12 @@ def project_status(project_root: Path) -> dict[str, Any]:
     status = "ok"
     if counts["modified"] or counts["missing"] or counts["invalid"]:
         status = "drifted"
+    seeded_counts = {"clean": 0, "customized": 0, "missing": 0}
+    seeded_details: list[dict[str, str]] = []
+    for record in lock.seeded_files:
+        state = _seeded_record_state(project_root, record)
+        seeded_counts[state] += 1
+        seeded_details.append({"path": record.path, "state": state})
     return {
         "status": status,
         "project": str(project_root),
@@ -82,6 +98,8 @@ def project_status(project_root: Path) -> dict[str, Any]:
         "layer_versions": list(lock.layer_versions),
         "counts": counts,
         "files": details,
+        "seeded_counts": seeded_counts,
+        "seeded_files": seeded_details,
     }
 
 
@@ -112,6 +130,12 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
             warnings.append(f"{record.path}: 托管块外存在用户编辑")
         elif state != "clean":
             errors.append(f"{record.path}: {state}")
+
+    for seeded in lock.seeded_files:
+        try:
+            target_path(project_root, seeded.path)
+        except UsageError as exc:
+            errors.append(f"WORKFLOW_LOCK.toml seeded_files 非法路径：{exc}")
 
     required = [
         "AGENTS.md",

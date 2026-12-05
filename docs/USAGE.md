@@ -76,15 +76,15 @@ python scripts/workflow.py create ../my-python \
 
 ### 3.3 Unity
 
-v4.0 不直接生成完整 Unity 工程。先由 Unity Hub 创建空 2D 项目，再运行：
+v4.0 不直接生成完整 Unity 工程。先由 Unity Hub 创建空 2D 项目，再运行 `create` 装配 starter：
 
 ```bash
-python scripts/workflow.py attach <unity-project> \
+python scripts/workflow.py create <unity-project> \
   --layers core,generic,unity2d,unity2d-starter \
   --yes
 ```
 
-对于已有内容的 Unity 项目，只选择：
+对于已有内容的 Unity 项目，使用 `attach` 且只选择 `unity2d`：
 
 ```bash
 python scripts/workflow.py attach <unity-project> \
@@ -119,15 +119,19 @@ python scripts/workflow.py attach <project> \
   --layers core,generic,python --name "Existing Project" --yes
 ```
 
-项目名默认使用目录名。已经装配的 v4.0 项目可以重复 `attach` 相同 layers/name，作为幂等检查；修改 layer 集合需要手工更新 `WORKFLOW_PROFILE.toml` 后走受控迁移。
+项目名默认使用目录名。已经装配的 v4.0 项目可以重复 `attach` 相同 layers/name 作为幂等检查（自动继承既有 `WORKFLOW_PROFILE.toml` 中的参数）；如需为已装配项目追加非 starter layer（例如从 `core,generic` 补装 `python`），可使用 `--add-layers`：
+
+```bash
+python scripts/workflow.py attach <project> --add-layers python --yes
+```
 
 ### 4.3 安全合并
 
 | Ownership | 首次装配 | 同步 |
 | --- | --- | --- |
-| `KIT_OWNED` | 不存在才写；不同内容阻断 | lock 哈希未变才更新 |
-| `MANAGED_BLOCK` | 保留标记外内容 | 只更新标记内块 |
-| `SEEDED` | 只补缺失文件 | 永不覆盖 |
+| `KIT_OWNED` | 不存在才写；不同内容阻断 | lock 哈希未变才更新；废弃且未修改文件安全清理 |
+| `MANAGED_BLOCK` | 保留标记外内容 | 只更新标记内块；废弃且未修改块安全剥离 |
+| `SEEDED` | 只补缺失文件并记录初始哈希 | 默认永不覆盖；仅提示差异，或显式 `--update-seeded` 更新未修改文件 |
 | `MERGED_CONFIG` | JSON 只补缺失键 | 再次检查缺失键 |
 
 现有 `AGENTS.md`、`README.md`、`.gitignore`、`.gitattributes` 可保留用户内容并追加托管块。已有 `AI_Context/*.md` 会作为用户文档保留，不用 seed 覆盖。
@@ -150,6 +154,15 @@ python scripts/workflow.py attach <project> \
 ```
 
 `--allow-dirty` 不降低写入安全规则；它只允许流程继续检查。目标文件仍受 ownership 和冲突规则保护。
+
+默认情况下，AI 工作流相关文件（`AGENTS.md`、`AI_Context/`、`.agents/skills/`、`scripts/` 下工作流脚本及 Unity 的 `Assets/AgentWorkflow/`）会被 Git 追踪；仅 `FEED_DROP/`、`NEED_FILES/` 等本地投喂副本会被 `.gitignore` 忽略。如需让 AI 工作流相关文件**不被 Git 追踪**（例如团队仓库暂不入库工作流底座），可在 `create` 或 `attach` 时传入 `--no-git-track-workflow`：
+
+```bash
+python scripts/workflow.py attach <project> \
+  --no-git-track-workflow --yes
+```
+
+该选择会写入 `AI_Context/WORKFLOW_PROFILE.toml`（`git_track_workflow = false`），并在 `.gitignore` 中维护独立托管块 `core:git-ignore-workflow`；后续 `sync` 会自动保持该忽略规则，也可随时通过 `attach --git-track-workflow` 恢复追踪并安全移除对应托管块。
 
 默认不执行：
 
@@ -216,10 +229,16 @@ python scripts/workflow.py doctor . --json
 
 ### 7.3 sync
 
-先检查：
+先检查（从套件仓库运行时可省略 `--from`；追加 `--diff` 可预览文本差异）：
 
 ```bash
-python scripts/workflow.py sync <project> \
+python scripts/workflow.py sync <project> --check --diff
+```
+
+从已装配项目内执行时传入新套件路径，脚本会自动自举委托给新套件执行：
+
+```bash
+python scripts/workflow.py sync . \
   --from <agent-workflow-kit-root> \
   --check
 ```
@@ -232,11 +251,19 @@ python scripts/workflow.py sync <project> \
   --apply
 ```
 
+如上游修复了模板 Bug 且本地 `SEEDED` 文件从未被修改，可显式追加 `--update-seeded`：
+
+```bash
+python scripts/workflow.py sync <project> \
+  --from <agent-workflow-kit-root> \
+  --apply --update-seeded
+```
+
 - `--check` 零写入。
-- `KIT_OWNED` 当前 hash 与 lock 不一致时不覆盖。
+- `KIT_OWNED` 当前 hash 与 lock 不一致时不覆盖；新 profile 移除且本地未改的 `KIT_OWNED` 文件安全清理。
 - `MANAGED_BLOCK` 块内未变时可以更新，保留块外用户内容。
 - 任一不可安全合并项会阻断整个 apply，并生成 `AI_Context/WORKFLOW_CONFLICTS.md`。
-- `SEEDED` 项目文档不随 sync 更新。
+- `SEEDED` 默认不覆盖：本地未修改但上游有更新时仅提示可用 `--update-seeded`；本地已修改时永远跳过。
 
 ## 8. 自定义 Profile
 
@@ -357,9 +384,9 @@ AUTHORIZED: TARGET=<窗口/应用>; ACTIONS=<动作白名单>; SCOPE=<目录/场
 
 不会。技能进入项目 `.agents/skills/`。
 
-**为什么项目已经装配后 `attach` 不换 layer？**
+**为什么项目已经装配后 `attach --layers` 不换 layer？**
 
-切换技术栈会改变 Profile Hash 与任务契约。手工修改 profile 后应创建新的受控迁移任务，而不要让重复 attach 静默替换。
+切换或移除技术栈会改变 Profile Hash 与任务契约。如需安全追加非 starter layer，请使用 `attach --add-layers`；若需替换或移除 layer，应手工调整 `WORKFLOW_PROFILE.toml` 后在受控任务中执行 `sync`。
 
 **sync 能更新我改过的 AGENTS.md 吗？**
 
