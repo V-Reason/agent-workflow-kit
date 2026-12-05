@@ -1,4 +1,6 @@
+using GAMEDEV.Core;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -27,7 +29,7 @@ namespace GAMEDEV.EditorTools
             var go = new GameObject("GameBootstrap");
             go.AddComponent<GameBootstrap>();
             Undo.RegisterCreatedObjectUndo(go, "Insert GameBootstrap");
-            EditorUtility.MarkSceneDirty(go.scene);
+            EditorSceneManager.MarkSceneDirty(go.scene);
             Debug.Log("[BootstrapSceneMenu] 已插入 GameBootstrap；请记得保存场景（Ctrl+S）。");
         }
 
@@ -43,7 +45,7 @@ namespace GAMEDEV.EditorTools
 
             Scene scene = existing.gameObject.scene;
             Undo.DestroyObjectImmediate(existing.gameObject);
-            EditorUtility.MarkSceneDirty(scene);
+            EditorSceneManager.MarkSceneDirty(scene);
             Debug.Log("[BootstrapSceneMenu] 已移除 GameBootstrap；请记得保存场景（Ctrl+S）。");
         }
     }
