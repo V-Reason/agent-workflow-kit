@@ -66,7 +66,7 @@ def _write(path: Path, content: str) -> None:
 
 def _profile_identity(project: Path) -> tuple[str, str]:
     lock = tomllib.loads(
-        (project / "AI_Context" / "WORKFLOW_LOCK.toml").read_text(encoding="utf-8")
+        (project / "AgentContext" / "WorkflowLock.toml").read_text(encoding="utf-8")
     )
     return " + ".join(lock["layer_versions"]), lock["profile_hash"]
 
@@ -79,7 +79,7 @@ def _brief(project: Path) -> str:
             "Workflow Version: v4.0",
             f"Project Profile: {profile}",
             f"Profile Hash: {profile_hash}",
-            "1. Objective: 验证 FEED_DROP 集成",
+            "1. Objective: 验证 FeedDrop 集成",
             "2. Background: 临时演练",
             "3. Current Behavior: 无",
             "4. Expected Behavior: 门禁通过",
@@ -198,7 +198,7 @@ def _execution_report(task_id: str = _TASK_ID) -> str:
 
 def _acceptance() -> str:
     return (
-        f"# ACCEPTANCE — {_TASK_ID}\n"
+        f"# Acceptance — {_TASK_ID}\n"
         "Workflow Version: v4.0\n\n"
         "| AC | Class | Executor | Expected | Result | Primary Evidence |\n"
         "| --- | --- | --- | --- | --- | --- |\n"
@@ -242,7 +242,7 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             base_commit = _run(["git", "rev-parse", "HEAD"], project).stdout.strip()
 
-            task = project / "AI_Context" / "TASKS" / _TASK_ID
+            task = project / "AgentContext" / "Tasks" / _TASK_ID
             stage = _run(
                 [
                     sys.executable,
@@ -256,14 +256,14 @@ class TemplateIntegrationTests(unittest.TestCase):
                 project,
             )
             self.assertEqual(stage.returncode, 0, stage.stderr)
-            self.assertTrue((task / "FEED_DROP" / "L3__src_app_domain_models.py").is_file())
+            self.assertTrue((task / "FeedDrop" / "L3-src-app-domain-models.py").is_file())
 
             status = _run(["git", "status", "--short"], project)
             self.assertEqual(status.returncode, 0)
-            self.assertNotIn("FEED_DROP", status.stdout)
+            self.assertNotIn("FeedDrop", status.stdout)
 
-            _write(task / "TASK_BRIEF.md", _brief(project))
-            _write(task / "PLAN_v01.md", _plan("DRAFT", base_commit, project))
+            _write(task / "TaskBrief.md", _brief(project))
+            _write(task / "Plan-v01.md", _plan("DRAFT", base_commit, project))
             planner = _run(
                 [
                     sys.executable,
@@ -277,8 +277,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(planner.returncode, 0, planner.stdout + planner.stderr)
 
-            _write(task / "PLAN_v01.md", _plan("APPROVED", base_commit, project))
-            _write(task / "APPROVAL_RECORD.md", _approval(base_commit))
+            _write(task / "Plan-v01.md", _plan("APPROVED", base_commit, project))
+            _write(task / "ApprovalRecord.md", _approval(base_commit))
             worker = _run(
                 [
                     sys.executable,
@@ -292,7 +292,7 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(worker.returncode, 0, worker.stdout + worker.stderr)
 
-            _write(task / "EXECUTION_REPORT_A01.md", _execution_report())
+            _write(task / "ExecutionReport-A01.md", _execution_report())
             watchdog = _run(
                 [
                     sys.executable,
@@ -306,7 +306,7 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(watchdog.returncode, 0, watchdog.stdout + watchdog.stderr)
 
-            _write(task / "ACCEPTANCE.md", _acceptance())
+            _write(task / "Acceptance.md", _acceptance())
             archive = _run(
                 [
                     sys.executable,
@@ -320,10 +320,10 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(archive.returncode, 0, archive.stdout + archive.stderr)
 
-            l0_task = project / "AI_Context" / "TASKS" / "GD-2026-0009"
+            l0_task = project / "AgentContext" / "Tasks" / "GD-2026-0009"
             profile, profile_hash = _profile_identity(project)
             _write(
-                l0_task / "TASK_BRIEF.md",
+                l0_task / "TaskBrief.md",
                 "# L0\n"
                 f"Task ID: GD-2026-0009 / Task Level: L0 / Workflow Version: v4.0 / "
                 f"Base Commit: {base_commit}\n"
@@ -334,10 +334,10 @@ class TemplateIntegrationTests(unittest.TestCase):
                 "Computer-Use Authorization: NONE\n",
             )
             _write(
-                l0_task / "EXECUTION_REPORT_A01.md",
+                l0_task / "ExecutionReport-A01.md",
                 _execution_report("GD-2026-0009"),
             )
-            _write(l0_task / "ACCEPTANCE.md", _acceptance().replace(_TASK_ID, "GD-2026-0009"))
+            _write(l0_task / "Acceptance.md", _acceptance().replace(_TASK_ID, "GD-2026-0009"))
             l0_archive = _run(
                 [
                     sys.executable,
@@ -391,7 +391,7 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             base_commit = _run(["git", "rev-parse", "HEAD"], project).stdout.strip()
 
-            task = project / "AI_Context" / "TASKS" / _TASK_ID
+            task = project / "AgentContext" / "Tasks" / _TASK_ID
             stage = _run(
                 [
                     sys.executable,
@@ -409,8 +409,8 @@ class TemplateIntegrationTests(unittest.TestCase):
             plan = _plan("DRAFT", base_commit, project).replace(
                 "src/app/**", "Assets/Scripts/**"
             )
-            _write(task / "TASK_BRIEF.md", _brief(project))
-            _write(task / "PLAN_v01.md", plan)
+            _write(task / "TaskBrief.md", _brief(project))
+            _write(task / "Plan-v01.md", plan)
             planner = _run(
                 [
                     sys.executable,
@@ -425,9 +425,9 @@ class TemplateIntegrationTests(unittest.TestCase):
 
             self.assertEqual(planner.returncode, 0, planner.stdout + planner.stderr)
 
-            _write(task / "PLAN_v01.md", plan.replace("Status: DRAFT", "Status: APPROVED"))
+            _write(task / "Plan-v01.md", plan.replace("Status: DRAFT", "Status: APPROVED"))
             _write(
-                task / "APPROVAL_RECORD.md",
+                task / "ApprovalRecord.md",
                 _approval(base_commit).replace("src/app/**", "Assets/Scripts/**"),
             )
             worker = _run(
@@ -443,7 +443,7 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(worker.returncode, 0, worker.stdout + worker.stderr)
 
-            _write(task / "EXECUTION_REPORT_A01.md", _execution_report())
+            _write(task / "ExecutionReport-A01.md", _execution_report())
             watchdog = _run(
                 [
                     sys.executable,
@@ -457,7 +457,7 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(watchdog.returncode, 0, watchdog.stdout + watchdog.stderr)
 
-            _write(task / "ACCEPTANCE.md", _acceptance())
+            _write(task / "Acceptance.md", _acceptance())
             archive = _run(
                 [
                     sys.executable,

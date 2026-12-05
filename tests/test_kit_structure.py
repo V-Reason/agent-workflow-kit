@@ -114,20 +114,21 @@ class UnityAssemblyTests(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         self.assertIn("Tools/Agent Workflow/Workflow Audit", text)
         self.assertIn("FAIL=0", text)
-        self.assertIn("AI_Context/PROJECT_BOARD.md", text)
-        self.assertIn("AI_Context/WORKFLOW_LOCK.toml", text)
+        self.assertIn("AgentContext/ProjectBoard.md", text)
+        self.assertIn("AgentContext/WorkflowLock.toml", text)
         self.assertIn("scripts/workflow-cli.py", text)
         self.assertIn(".agents/skills/worker-engine/SKILL.md", text)
 
     def test_unity_brief_has_no_python_toolchain_residue(self) -> None:
         path = (
             _ROOT
-            / "templates"
-            / "unity2d"
-            / "AI_Context"
-            / "TASKS"
-            / "_templates"
-            / "TASK_BRIEF.md"
+            / "profiles"
+            / "core"
+            / "files"
+            / "AgentContext"
+            / "Tasks"
+            / "Templates"
+            / "TaskBrief.md"
         )
         text = path.read_text(encoding="utf-8")
         for term in ("Python", "uv ", "ruff", "mypy", "pytest"):
@@ -138,71 +139,74 @@ class TemplateHygieneTests(unittest.TestCase):
     def test_root_and_templates_ignore_context_copies(self) -> None:
         roots = [
             _ROOT / ".gitignore",
-            _ROOT / "templates" / "software-py" / ".gitignore",
-            _ROOT / "templates" / "unity2d" / ".gitignore",
+            _ROOT / "profiles" / "core" / "blocks" / "gitignore.txt",
         ]
         for path in roots:
             text = path.read_text(encoding="utf-8")
-            self.assertIn("AI_Context/TASKS/**/FEED_DROP/", text)
-            self.assertIn("AI_Context/TASKS/**/NEED_FILES/", text)
+            self.assertIn("AgentContext/Tasks/**/FeedDrop/", text)
+            self.assertIn("AgentContext/Tasks/**/NeedFiles/", text)
 
     def test_python_tooling_excludes_ai_context(self) -> None:
         text = (_ROOT / "templates" / "software-py" / "pyproject.toml").read_text(
             encoding="utf-8"
         )
-        self.assertIn('extend-exclude = ["AI_Context"]', text)
-        self.assertIn('norecursedirs = [".*", "AI_Context", "build", "dist"]', text)
-        self.assertIn('exclude = ["^AI_Context/"]', text)
+        self.assertIn('extend-exclude = ["AgentContext"]', text)
+        self.assertIn('norecursedirs = [".*", "AgentContext", "build", "dist"]', text)
+        self.assertIn('exclude = ["^AgentContext/"]', text)
 
     def test_project_boards_and_manifest_templates_exist(self) -> None:
-        for name in ("software-py", "unity2d"):
-            base = _ROOT / "templates" / name / "AI_Context"
-            self.assertTrue((base / "PROJECT_BOARD.md").is_file())
-            self.assertTrue(
-                (base / "TASKS" / "_templates" / "00_CONTEXT_MANIFEST.md").is_file()
-            )
-            self.assertFalse(
-                (
-                    base
-                    / "TASKS"
-                    / "_templates"
-                    / ("CONTEXT_" + "PACKET_v01.md")
-                ).exists()
-            )
+        base = _ROOT / "profiles" / "core" / "files" / "AgentContext"
+        self.assertTrue((base / "ProjectBoard.md").is_file())
+        self.assertTrue(
+            (base / "Tasks" / "Templates" / "00-ContextManifest.md").is_file()
+        )
+        self.assertTrue((base / "Tasks" / "Templates" / "ReconReport.md").is_file())
+        self.assertTrue(
+            (base / "Tasks" / "Templates" / "ContextUpdateProposal.md").is_file()
+        )
+        self.assertFalse(
+            (
+                base
+                / "Tasks"
+                / "Templates"
+                / ("CONTEXT_" + "PACKET_v01.md")
+            ).exists()
+        )
+        self.assertFalse((_ROOT / "templates" / "software-py" / "AI_Context").exists())
+        self.assertFalse((_ROOT / "templates" / "unity2d" / "AI_Context").exists())
 
     def test_templates_expose_v40_contract_fields(self) -> None:
-        for name in ("software-py", "unity2d"):
-            task_templates = (
-                _ROOT / "templates" / name / "AI_Context" / "TASKS" / "_templates"
-            )
-            plan = (task_templates / "PLAN_v01.md").read_text(encoding="utf-8")
-            approval = (task_templates / "APPROVAL_RECORD.md").read_text(
-                encoding="utf-8"
-            )
-            acceptance = (task_templates / "ACCEPTANCE.md").read_text(
-                encoding="utf-8"
-            )
-            execution = (task_templates / "EXECUTION_REPORT_A01.md").read_text(
-                encoding="utf-8"
-            )
-            manifest = (task_templates / "00_CONTEXT_MANIFEST.md").read_text(
-                encoding="utf-8"
-            )
-            for value in (
-                "Workflow Version: v4.0",
-                "Write Boundaries",
-                "WORKER_AUTOMATABLE",
-            ):
-                self.assertIn(value, plan, name)
-            self.assertIn("Approved Write Boundaries", approval, name)
-            self.assertIn("Computer-Use Authorization", approval, name)
-            self.assertIn("Unplanned Change Review", acceptance, name)
-            self.assertIn("Computer-Use Used", execution, name)
-            self.assertIn("NEED_FILES Round Index", manifest, name)
+        task_templates = (
+            _ROOT / "profiles" / "core" / "files" / "AgentContext" / "Tasks" / "Templates"
+        )
+        plan = (task_templates / "Plan-v01.md").read_text(encoding="utf-8")
+        approval = (task_templates / "ApprovalRecord.md").read_text(
+            encoding="utf-8"
+        )
+        acceptance = (task_templates / "Acceptance.md").read_text(
+            encoding="utf-8"
+        )
+        execution = (task_templates / "ExecutionReport-A01.md").read_text(
+            encoding="utf-8"
+        )
+        manifest = (task_templates / "00-ContextManifest.md").read_text(
+            encoding="utf-8"
+        )
+        for value in (
+            "Workflow Version: v4.0",
+            "Write Boundaries",
+            "WORKER_AUTOMATABLE",
+        ):
+            self.assertIn(value, plan)
+        self.assertIn("Approved Write Boundaries", approval)
+        self.assertIn("Computer-Use Authorization", approval)
+        self.assertIn("Unplanned Change Review", acceptance)
+        self.assertIn("Computer-Use Used", execution)
+        self.assertIn("NeedFiles Round Index", manifest)
 
     def test_core_task_templates_are_language_neutral(self) -> None:
         task_templates = (
-            _ROOT / "profiles" / "core" / "files" / "AI_Context" / "TASKS" / "_templates"
+            _ROOT / "profiles" / "core" / "files" / "AgentContext" / "Tasks" / "Templates"
         )
         combined = "\n".join(
             path.read_text(encoding="utf-8") for path in task_templates.glob("*.md")
@@ -221,7 +225,7 @@ class ConsistencyTests(unittest.TestCase):
                 continue
             if any(part in excluded for part in path.parts):
                 continue
-            if path == _ROOT / "docs" / "DESIGN_CHARTER.md":
+            if path == _ROOT / "docs" / "DesignCharter.md":
                 continue
             files.append(path)
         return files

@@ -51,7 +51,7 @@ class WorkflowCreateTests(unittest.TestCase):
                 )
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue((project / "AI_Context" / "WORKFLOW_LOCK.toml").is_file())
+            self.assertTrue((project / "AgentContext" / "WorkflowLock.toml").is_file())
 
     def test_create_generic_project_installs_complete_workflow(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -72,8 +72,8 @@ class WorkflowCreateTests(unittest.TestCase):
             self.assertEqual(payload["status"], "ok")
             self.assertEqual(payload["project"], str(project.resolve()))
             self.assertTrue((project / "AGENTS.md").is_file())
-            self.assertTrue((project / "AI_Context" / "WORKFLOW_PROFILE.toml").is_file())
-            self.assertTrue((project / "AI_Context" / "WORKFLOW_LOCK.toml").is_file())
+            self.assertTrue((project / "AgentContext" / "WorkflowProfile.toml").is_file())
+            self.assertTrue((project / "AgentContext" / "WorkflowLock.toml").is_file())
             self.assertTrue((project / "scripts" / "workflow-cli.py").is_file())
             self.assertTrue((project / "scripts" / "workflow_kit" / "stage_context.py").is_file())
             self.assertTrue((project / "scripts" / "workflow_kit" / "validate_handover.py").is_file())
@@ -85,7 +85,7 @@ class WorkflowCreateTests(unittest.TestCase):
             )
             self.assertIn(
                 'name = "Demo Project"',
-                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
                     encoding="utf-8"
                 ),
             )
@@ -101,7 +101,7 @@ class WorkflowCreateTests(unittest.TestCase):
                 )
             generated_context = "\n".join(
                 path.read_text(encoding="utf-8", errors="replace")
-                for path in (project / "AI_Context").glob("*.md")
+                for path in (project / "AgentContext").glob("*.md")
             )
             self.assertNotIn("{{", generated_context)
 
@@ -189,10 +189,10 @@ class WorkflowCreateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             gitignore = (project / ".gitignore").read_text(encoding="utf-8")
             self.assertIn("core:git-ignore-workflow", gitignore)
-            self.assertIn("/AI_Context/", gitignore)
+            self.assertIn("/AgentContext/", gitignore)
             self.assertIn(
                 "git_track_workflow = false",
-                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
                     encoding="utf-8"
                 ),
             )
@@ -217,9 +217,9 @@ class WorkflowAttachTests(unittest.TestCase):
             project.mkdir()
             (project / "AGENTS.md").write_text("# Existing Rules\n\nKeep me.\n", encoding="utf-8")
             (project / "README.md").write_text("# Existing README\n", encoding="utf-8")
-            context = project / "AI_Context"
+            context = project / "AgentContext"
             context.mkdir()
-            (context / "PROJECT_BOARD.md").write_text(
+            (context / "ProjectBoard.md").write_text(
                 "# User Board\n\nDo not replace.\n", encoding="utf-8"
             )
 
@@ -228,7 +228,7 @@ class WorkflowAttachTests(unittest.TestCase):
 
             agents = (project / "AGENTS.md").read_text(encoding="utf-8")
             readme = (project / "README.md").read_text(encoding="utf-8")
-            board = (context / "PROJECT_BOARD.md").read_text(encoding="utf-8")
+            board = (context / "ProjectBoard.md").read_text(encoding="utf-8")
             self.assertIn("# Existing Rules", agents)
             self.assertIn("AGENT_WORKFLOW_KIT:core", agents)
             self.assertIn("AGENT_WORKFLOW_KIT:generic", readme)
@@ -311,7 +311,7 @@ class WorkflowAttachTests(unittest.TestCase):
                 "--json",
             )
             self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
-            profile_text = (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+            profile_text = (project / "AgentContext" / "WorkflowProfile.toml").read_text(
                 encoding="utf-8"
             )
             self.assertIn('owner = "alice"', profile_text)
@@ -355,7 +355,7 @@ class WorkflowAttachTests(unittest.TestCase):
             self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
             agents = (project / "AGENTS.md").read_text(encoding="utf-8")
             self.assertIn("AGENT_WORKFLOW_KIT:python", agents)
-            profile_text = (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+            profile_text = (project / "AgentContext" / "WorkflowProfile.toml").read_text(
                 encoding="utf-8"
             )
             self.assertIn('"python"', profile_text)
@@ -430,7 +430,7 @@ class WorkflowUnityTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             self.assertFalse((project / "AGENTS.md").exists())
-            self.assertTrue((project / "AI_Context" / "WORKFLOW_CONFLICTS.md").is_file())
+            self.assertTrue((project / "AgentContext" / "WorkflowConflicts.md").is_file())
 
     def test_attach_rejects_unity_starter_with_create_hint(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -461,6 +461,7 @@ class WorkflowUnityTests(unittest.TestCase):
                     "Unity Wizard\n"
                     "3\n"
                     "n\n"
+                    "n\n"
                     "y\n"
                     "y\n"
                     "y\n"
@@ -474,6 +475,101 @@ class WorkflowUnityTests(unittest.TestCase):
             self.assertIn("com.unity.test-framework", manifest["dependencies"])
             self.assertTrue(
                 (project / "Assets" / "Scripts" / "Core" / "GameBootstrap.cs").is_file()
+            )
+
+    def test_unity_create_with_git_lfs_writes_gitattributes_and_toggles_off(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "unity-lfs"
+            project.mkdir()
+            self._make_unity(project)
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic,unity2d,unity2d-starter",
+                "--git-init",
+                "--git-lfs",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            payload = json.loads(created.stdout)
+            self.assertTrue(payload["git_lfs"])
+
+            attrs = (project / ".gitattributes").read_text(encoding="utf-8")
+            self.assertIn("unity2d:git-lfs", attrs)
+            self.assertIn("*.png filter=lfs diff=lfs merge=lfs -text", attrs)
+            self.assertIn("*.cs text eol=lf", attrs)
+            self.assertIn(
+                "git_lfs = true",
+                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
+                    encoding="utf-8"
+                ),
+            )
+
+            doctor = _run("doctor", str(project), "--json")
+            self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+            sync_check = _run("sync", str(project), "--check", "--json")
+            self.assertEqual(sync_check.returncode, 0, sync_check.stdout + sync_check.stderr)
+            self.assertEqual(json.loads(sync_check.stdout)["changes"], [])
+
+            toggled = _run(
+                "attach",
+                str(project),
+                "--no-git-lfs",
+                "--allow-dirty",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(toggled.returncode, 0, toggled.stdout + toggled.stderr)
+            self.assertFalse(json.loads(toggled.stdout)["git_lfs"])
+            attrs_after = (project / ".gitattributes").read_text(encoding="utf-8")
+            self.assertNotIn("unity2d:git-lfs", attrs_after)
+            self.assertNotIn("filter=lfs", attrs_after)
+            self.assertIn("*.cs text eol=lf", attrs_after)
+
+    def test_git_lfs_rejects_non_unity_project(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "non-unity-lfs"
+            result = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--git-lfs",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("unity2d", json.loads(result.stdout)["error"])
+
+    def test_wizard_unity_enables_git_lfs(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "unity-wizard-lfs"
+            project.mkdir()
+            self._make_unity(project)
+            result = _run(
+                stdin=(
+                    "/wizard\n"
+                    "1\n"
+                    f"{project}\n"
+                    "Unity LFS Wizard\n"
+                    "3\n"
+                    "y\n"
+                    "y\n"
+                    "y\n"
+                    "y\n"
+                    "/quit\n"
+                )
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            attrs = (project / ".gitattributes").read_text(encoding="utf-8")
+            self.assertIn("*.png filter=lfs diff=lfs merge=lfs -text", attrs)
+            self.assertIn(
+                "git_lfs = true",
+                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
+                    encoding="utf-8"
+                ),
             )
 
     def test_unity_no_git_track_workflow_ignores_agent_workflow_assets_only(self) -> None:
@@ -505,7 +601,7 @@ class WorkflowUnityTests(unittest.TestCase):
             )
             untracked = git_status.stdout
             self.assertNotIn("Assets/AgentWorkflow/", untracked)
-            self.assertNotIn("AI_Context/", untracked)
+            self.assertNotIn("AgentContext/", untracked)
             self.assertIn("Assets/Scripts/Core/GameBootstrap.cs", untracked)
 
 
@@ -658,7 +754,7 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
                 (project / "TEAM.txt").read_text(encoding="utf-8"),
                 "local edit\n",
             )
-            self.assertTrue((project / "AI_Context" / "WORKFLOW_CONFLICTS.md").is_file())
+            self.assertTrue((project / "AgentContext" / "WorkflowConflicts.md").is_file())
 
     def test_sync_updates_managed_block_without_touching_user_text(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -872,7 +968,7 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
                 "--json",
             )
             self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
-            lock_text = (project / "AI_Context" / "WORKFLOW_LOCK.toml").read_text(
+            lock_text = (project / "AgentContext" / "WorkflowLock.toml").read_text(
                 encoding="utf-8"
             )
             self.assertIn("[[seeded_files]]", lock_text)
@@ -1113,7 +1209,7 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
                 "--json",
             )
             self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
-            lock_path = project / "AI_Context" / "WORKFLOW_LOCK.toml"
+            lock_path = project / "AgentContext" / "WorkflowLock.toml"
             raw = lock_path.read_text(encoding="utf-8")
             head = raw.split("[[seeded_files]]", 1)[0]
             lock_path.write_text(head, encoding="utf-8")
@@ -1139,7 +1235,7 @@ class WorkflowReplTests(unittest.TestCase):
                 "--json",
             )
             self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
-            task = project / "AI_Context" / "TASKS" / "GD-2026-0001"
+            task = project / "AgentContext" / "Tasks" / "GD-2026-0001"
             task.mkdir(parents=True)
 
             repl_out = _run(
@@ -1148,7 +1244,7 @@ class WorkflowReplTests(unittest.TestCase):
                     f"/project {project}\n"
                     "/status\n"
                     "/doctor\n"
-                    "/stage AI_Context/TASKS/GD-2026-0001\n"
+                    "/stage AgentContext/Tasks/GD-2026-0001\n"
                     "/validate --list --for planner\n"
                     "/statu\n"
                     "/status --unknown-flag\n"
@@ -1160,8 +1256,8 @@ class WorkflowReplTests(unittest.TestCase):
             self.assertIn("任务与门禁", repl_out.stdout)
             self.assertIn("Repl Demo", repl_out.stdout)
             self.assertIn("doctor OK", repl_out.stdout)
-            self.assertTrue((task / "FEED_DROP" / "L1__PROJECT_OVERVIEW.md").is_file())
-            self.assertIn("TASK_BRIEF.md", repl_out.stdout)
+            self.assertTrue((task / "FeedDrop" / "L1-ProjectOverview.md").is_file())
+            self.assertIn("TaskBrief.md", repl_out.stdout)
             self.assertIn("相近：/status", repl_out.stdout)
 
     def test_completion_candidates_for_commands_flags_layers_and_paths(self) -> None:
@@ -1180,6 +1276,9 @@ class WorkflowReplTests(unittest.TestCase):
 
         create_flags = [text for text, _, _ in completion_candidates("/create --no-")]
         self.assertIn("--no-git-track-workflow", create_flags)
+        self.assertIn("--no-git-lfs", create_flags)
+        lfs_flags = [text for text, _, _ in completion_candidates("/attach --git-")]
+        self.assertIn("--git-lfs", lfs_flags)
 
         layer_vals = [text for text, _, _ in completion_candidates("/create --layers core,py")]
         self.assertEqual(layer_vals, ["python", "python-starter"])
@@ -1189,11 +1288,11 @@ class WorkflowReplTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             proj = Path(temp)
-            (proj / "AI_Context" / "TASKS" / "GD-2026-0042").mkdir(parents=True)
+            (proj / "AgentContext" / "Tasks" / "GD-2026-0042").mkdir(parents=True)
             task_paths = [
                 text for text, _, _ in completion_candidates("/stage ", base_dir=proj)
             ]
-            self.assertIn("AI_Context/TASKS/GD-2026-0042/", task_paths)
+            self.assertIn("AgentContext/Tasks/GD-2026-0042/", task_paths)
 
     def test_sync_upgrades_legacy_v40_scripts_to_workflow_cli(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -1231,7 +1330,7 @@ class WorkflowReplTests(unittest.TestCase):
                         "",
                     ]
                 )
-            lock_path = project / "AI_Context" / "WORKFLOW_LOCK.toml"
+            lock_path = project / "AgentContext" / "WorkflowLock.toml"
             raw_lock = lock_path.read_text(encoding="utf-8")
             head, sep, tail = raw_lock.partition("[[seeded_files]]")
             lock_path.write_text(
@@ -1302,10 +1401,319 @@ class WorkflowReplTests(unittest.TestCase):
             self.assertNotIn("/AGENTS.md", gitignore)
             self.assertNotIn(
                 "git_track_workflow",
-                (project / "AI_Context" / "WORKFLOW_PROFILE.toml").read_text(
+                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
                     encoding="utf-8"
                 ),
             )
+
+
+    def test_legacy_ai_context_layout_fails_with_migration_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "legacy"
+            legacy_dir = project / "AI_Context"
+            legacy_dir.mkdir(parents=True)
+            (legacy_dir / "WORKFLOW_PROFILE.toml").write_text(
+                'schema_version = 1\nworkflow_version = "v4.0"\nname = "Legacy"\nlayers = ["core"]\n',
+                encoding="utf-8",
+            )
+            for args in (
+                ("status", str(project), "--json"),
+                ("doctor", str(project), "--json"),
+                ("sync", str(project), "--check", "--json"),
+                ("attach", str(project), "--layers", "core,generic", "--yes", "--json"),
+            ):
+                proc = _run(*args)
+                self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                combined = proc.stdout + proc.stderr
+                self.assertIn("AI_Context/", combined)
+                self.assertIn("AgentContext/", combined)
+
+
+class WorkflowLifecycleTests(unittest.TestCase):
+    def test_backup_dry_run_default_zip_and_legacy_layout(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "backup-demo"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+
+            dry = _run("backup", str(project), "--dry-run", "--json")
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            dry_payload = json.loads(dry.stdout)
+            self.assertEqual(dry_payload["status"], "dry-run")
+            self.assertGreater(dry_payload["file_count"], 5)
+            self.assertFalse(Path(dry_payload["backup_path"]).exists())
+
+            inside = _run(
+                "backup",
+                str(project),
+                "--to",
+                str(project / "AgentContext" / "bad.zip"),
+                "--json",
+            )
+            self.assertNotEqual(inside.returncode, 0)
+
+            backed = _run("backup", str(project), "--json")
+            self.assertEqual(backed.returncode, 0, backed.stdout + backed.stderr)
+            payload = json.loads(backed.stdout)
+            zip_path = Path(payload["backup_path"])
+            self.assertTrue(zip_path.is_file())
+            self.assertEqual(zip_path.parent.resolve(), project.parent.resolve())
+            with zipfile.ZipFile(zip_path) as zf:
+                names = set(zf.namelist())
+            self.assertIn("AgentContext/WorkflowProfile.toml", names)
+            self.assertIn("AgentContext/WorkflowLock.toml", names)
+            self.assertIn("AGENTS.md", names)
+            self.assertIn("scripts/workflow-cli.py", names)
+
+            # Also supports backing up legacy AI_Context projects.
+            legacy = Path(temp) / "legacy-demo"
+            (legacy / "AI_Context" / "Tasks").mkdir(parents=True)
+            (legacy / "AI_Context" / "WORKFLOW_PROFILE.toml").write_text(
+                'schema_version = 1\nworkflow_version = "v4.0"\nname = "Legacy"\nlayers = ["core"]\n',
+                encoding="utf-8",
+            )
+            (legacy / "AI_Context" / "PROJECT_BOARD.md").write_text("# Board\n", encoding="utf-8")
+            legacy_zip_out = Path(temp) / "custom-legacy.zip"
+            legacy_back = _run("backup", str(legacy), "--to", str(legacy_zip_out), "--json")
+            self.assertEqual(legacy_back.returncode, 0, legacy_back.stdout + legacy_back.stderr)
+            with zipfile.ZipFile(legacy_zip_out) as zf:
+                self.assertIn("AI_Context/PROJECT_BOARD.md", set(zf.namelist()))
+
+    def test_remove_strips_blocks_respects_keep_context_and_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "remove-demo"
+            project.mkdir()
+            (project / "README.md").write_text("# Custom Intro\n\nUser paragraph.\n", encoding="utf-8")
+            (project / "src").mkdir()
+            (project / "src" / "main.py").write_text("print('keep')\n", encoding="utf-8")
+            attached = _run(
+                "attach",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(attached.returncode, 0, attached.stdout + attached.stderr)
+            subprocess.run(["git", "-C", str(project), "init", "-b", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(project), "add", "."], check=True, capture_output=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(project),
+                    "-c",
+                    "user.email=test@example.com",
+                    "-c",
+                    "user.name=Test",
+                    "commit",
+                    "-m",
+                    "init",
+                ],
+                check=True,
+                capture_output=True,
+            )
+
+            # Dirty git worktree must block remove without --allow-dirty or --dry-run.
+            (project / "src" / "main.py").write_text("print('dirty')\n", encoding="utf-8")
+            blocked = _run("remove", str(project), "--yes", "--json")
+            self.assertNotEqual(blocked.returncode, 0)
+
+            # --keep-context removes profile/lock/scripts/AGENTS.md but preserves context docs and user code.
+            kept = _run(
+                "remove",
+                str(project),
+                "--keep-context",
+                "--backup",
+                "--allow-dirty",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
+            kept_payload = json.loads(kept.stdout)
+            self.assertTrue(Path(kept_payload["backup_path"]).is_file())
+            self.assertFalse((project / "AgentContext" / "WorkflowProfile.toml").exists())
+            self.assertFalse((project / "AgentContext" / "WorkflowLock.toml").exists())
+            self.assertFalse((project / "AGENTS.md").exists())
+            self.assertFalse((project / "scripts" / "workflow-cli.py").exists())
+            self.assertTrue((project / "AgentContext" / "ProjectBoard.md").is_file())
+            self.assertTrue((project / "src" / "main.py").is_file())
+            readme_after = (project / "README.md").read_text(encoding="utf-8")
+            self.assertIn("User paragraph.", readme_after)
+            self.assertNotIn("BEGIN AGENT_WORKFLOW_KIT:", readme_after)
+
+            # Full remove (without --keep-context) deletes remaining AgentContext files too.
+            full_removed = _run("remove", str(project), "--allow-dirty", "--yes", "--json")
+            self.assertEqual(full_removed.returncode, 0, full_removed.stdout + full_removed.stderr)
+            self.assertFalse((project / "AgentContext").exists())
+            self.assertTrue((project / "src" / "main.py").is_file())
+
+    def test_reinstall_repairs_conflicts_preserves_starter_code_and_migrates_legacy(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "reinstall-py"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic,python,python-starter",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+
+            # Dirty managed file, broken marker block, conflict report, custom SEEDED doc, custom starter code.
+            agents_path = project / "AGENTS.md"
+            agents_path.write_text("CORRUPTED AGENTS\n", encoding="utf-8")
+            gitignore_path = project / ".gitignore"
+            gitignore_path.write_text("# user ignore\n# BEGIN AGENT_WORKFLOW_KIT:core:core\nbroken\n", encoding="utf-8")
+            conflicts_report = project / "AgentContext" / "WorkflowConflicts.md"
+            conflicts_report.write_text("# stale conflict\n", encoding="utf-8")
+            overview_path = project / "AgentContext" / "ProjectOverview.md"
+            overview_path.write_text("# My Custom Overview\n", encoding="utf-8")
+            app_files = list((project / "src").rglob("*.py"))
+            self.assertTrue(app_files)
+            app_file = app_files[0]
+            app_file.write_text("# user business logic MUST survive\nVALUE = 42\n", encoding="utf-8")
+
+            # Sync should be blocked, while reinstall without --yes/--dry-run under --json should error cleanly.
+            blocked_sync = _run("sync", str(project), "--apply", "--json")
+            self.assertNotEqual(blocked_sync.returncode, 0)
+            missing_yes = _run("reinstall", str(project), "--json")
+            self.assertNotEqual(missing_yes.returncode, 0)
+
+            # Reinstall without --with-seeded repairs KIT_OWNED & MANAGED_BLOCK and preserves SEEDED + business code.
+            reinstalled = _run("reinstall", str(project), "--backup", "--yes", "--json")
+            self.assertEqual(reinstalled.returncode, 0, reinstalled.stdout + reinstalled.stderr)
+            payload = json.loads(reinstalled.stdout)
+            self.assertEqual(payload["status"], "ok")
+            self.assertTrue(Path(payload["backup_path"]).is_file())
+            self.assertFalse(conflicts_report.exists())
+            self.assertNotEqual(agents_path.read_text(encoding="utf-8"), "CORRUPTED AGENTS\n")
+            gitignore_after = gitignore_path.read_text(encoding="utf-8")
+            self.assertIn("# user ignore", gitignore_after)
+            self.assertIn("END AGENT_WORKFLOW_KIT:core:core", gitignore_after)
+            self.assertEqual(overview_path.read_text(encoding="utf-8"), "# My Custom Overview\n")
+            self.assertEqual(
+                app_file.read_text(encoding="utf-8"),
+                "# user business logic MUST survive\nVALUE = 42\n",
+            )
+
+            # Reinstall WITH --with-seeded resets core AgentContext SEEDED template while STILL preserving starter src/.
+            reinstalled_seeded = _run(
+                "reinstall",
+                str(project),
+                "--with-seeded",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(
+                reinstalled_seeded.returncode,
+                0,
+                reinstalled_seeded.stdout + reinstalled_seeded.stderr,
+            )
+            self.assertNotEqual(overview_path.read_text(encoding="utf-8"), "# My Custom Overview\n")
+            self.assertEqual(
+                app_file.read_text(encoding="utf-8"),
+                "# user business logic MUST survive\nVALUE = 42\n",
+            )
+
+            # Reinstall onto a legacy AI_Context project cleans legacy profile/lock/scripts into AgentContext/.
+            legacy = Path(temp) / "legacy-reinstall"
+            (legacy / "AI_Context").mkdir(parents=True)
+            (legacy / "scripts").mkdir(parents=True)
+            (legacy / "AI_Context" / "WORKFLOW_PROFILE.toml").write_text(
+                'schema_version = 1\nworkflow_version = "v4.0"\nname = "Legacy App"\nlayers = ["core", "generic"]\n',
+                encoding="utf-8",
+            )
+            (legacy / "scripts" / "workflow.py").write_text("# legacy\n", encoding="utf-8")
+            legacy_reinstall = _run("reinstall", str(legacy), "--yes", "--json")
+            self.assertEqual(legacy_reinstall.returncode, 0, legacy_reinstall.stdout + legacy_reinstall.stderr)
+            self.assertTrue((legacy / "AgentContext" / "WorkflowProfile.toml").is_file())
+            self.assertFalse((legacy / "AI_Context" / "WORKFLOW_PROFILE.toml").exists())
+            self.assertFalse((legacy / "scripts" / "workflow.py").exists())
+            doctor = _run("doctor", str(legacy), "--json")
+            self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+
+    def test_repl_wizard_and_completions_support_sync_reinstall_backup_remove(self) -> None:
+        scripts_dir = str(_ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from workflow_kit.repl import completion_candidates
+
+        root_cmds = [text for text, _, _ in completion_candidates("/")]
+        self.assertIn("/reinstall", root_cmds)
+        self.assertIn("/backup", root_cmds)
+        self.assertIn("/remove", root_cmds)
+        self.assertEqual(
+            [text for text, _, _ in completion_candidates("/reinstall --layers core,py")],
+            ["python", "python-starter"],
+        )
+        self.assertIn(
+            "--keep-context",
+            [text for text, _, _ in completion_candidates("/remove --")],
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "wizard-lifecycle"
+            created = _run(
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "--yes",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            (project / "AGENTS.md").write_text("# broken\n", encoding="utf-8")
+
+            # Use /wizard option 5 (backup), option 3 (sync check), option 4 (reinstall with confirmation),
+            # and /remove with 'n' cancellation then option 6 with 'y' confirmation.
+            custom_zip = Path(temp) / "wiz.zip"
+            repl = _run(
+                stdin=(
+                    f"/project {project}\n"
+                    "/wizard\n"
+                    "5\n"  # backup
+                    "\n"   # default bound project path
+                    f"{custom_zip}\n"
+                    "n\n"  # not dry-run
+                    "/wizard\n"
+                    "3\n"  # sync
+                    "\n"   # bound project
+                    "1\n"  # check
+                    "/wizard\n"
+                    "4\n"  # reinstall
+                    "\n"   # bound project
+                    "\n"   # keep layers
+                    "n\n"  # no extra backup
+                    "n\n"  # no --with-seeded
+                    "n\n"  # no --allow-dirty
+                    "y\n"  # confirm reinstall
+                    "/remove --keep-context\n"
+                    "n\n"  # cancel remove first
+                    "/wizard\n"
+                    "6\n"  # remove
+                    "\n"   # bound project
+                    "n\n"  # no keep-context
+                    "y\n"  # backup first
+                    "n\n"  # no allow-dirty
+                    "y\n"  # confirm remove
+                    "/quit\n"
+                )
+            )
+            self.assertEqual(repl.returncode, 0, repl.stdout + repl.stderr)
+            self.assertTrue(custom_zip.is_file())
+            self.assertIn("已取消", repl.stdout)
+            self.assertFalse((project / "AgentContext").exists())
 
 
 if __name__ == "__main__":

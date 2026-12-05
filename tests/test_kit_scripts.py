@@ -22,8 +22,8 @@ class StageContextTestBase(unittest.TestCase):
     def setUp(self) -> None:
         self._temp = tempfile.TemporaryDirectory()
         self.root = Path(self._temp.name)
-        self.context = self.root / "AI_Context"
-        self.tasks = self.context / "TASKS"
+        self.context = self.root / "AgentContext"
+        self.tasks = self.context / "Tasks"
         self.task_dir = self.tasks / _TASK_ID
         self.task_dir.mkdir(parents=True)
         self._write_default_context()
@@ -41,15 +41,15 @@ class StageContextTestBase(unittest.TestCase):
         return path
 
     def _write_default_context(self) -> None:
-        self._write("AI_Context/PROJECT_OVERVIEW.md", "# Overview\n项目说明。\n")
-        self._write("AI_Context/CODING_STANDARDS.md", "# Standards\nUse clear names.\n")
-        self._write("AI_Context/BUILD_AND_TEST.md", "# Build\npython -m unittest\n")
-        self._write("AI_Context/ARCHITECTURE.md", "# Architecture\nLayered.\n")
-        self._write("AI_Context/MODULE_MAP.md", "# Modules\n- app\n")
-        self._write("AI_Context/PROJECT_BOARD.md", "# Board\n")
-        self._write("AI_Context/DEPENDENCIES.md", "# Dependencies\n")
+        self._write("AgentContext/ProjectOverview.md", "# Overview\n项目说明。\n")
+        self._write("AgentContext/CodingStandards.md", "# Standards\nUse clear names.\n")
+        self._write("AgentContext/BuildAndTest.md", "# Build\npython -m unittest\n")
+        self._write("AgentContext/Architecture.md", "# Architecture\nLayered.\n")
+        self._write("AgentContext/ModuleMap.md", "# Modules\n- app\n")
+        self._write("AgentContext/ProjectBoard.md", "# Board\n")
+        self._write("AgentContext/Dependencies.md", "# Dependencies\n")
         self._write(
-            "AI_Context/WORKFLOW_PROFILE.toml",
+            "AgentContext/WorkflowProfile.toml",
             "\n".join(
                 [
                     "schema_version = 1",
@@ -63,7 +63,7 @@ class StageContextTestBase(unittest.TestCase):
             ),
         )
         self._write(
-            "AI_Context/WORKFLOW_LOCK.toml",
+            "AgentContext/WorkflowLock.toml",
             "\n".join(
                 [
                     "schema_version = 1",
@@ -101,7 +101,7 @@ class StageContextTestBase(unittest.TestCase):
 class StageContextTests(StageContextTestBase):
     def test_manifest_records_project_profile_identity(self) -> None:
         self._write(
-            "AI_Context/WORKFLOW_PROFILE.toml",
+            "AgentContext/WorkflowProfile.toml",
             "\n".join(
                 [
                     "schema_version = 1",
@@ -115,7 +115,7 @@ class StageContextTests(StageContextTestBase):
             ),
         )
         self._write(
-            "AI_Context/WORKFLOW_LOCK.toml",
+            "AgentContext/WorkflowLock.toml",
             "\n".join(
                 [
                     "schema_version = 1",
@@ -132,7 +132,7 @@ class StageContextTests(StageContextTestBase):
 
         result = self.run_stage()
         self.assertEqual(result.returncode, 0, result.stderr)
-        manifest = (self.task_dir / "00_CONTEXT_MANIFEST.md").read_text(encoding="utf-8")
+        manifest = (self.task_dir / "00-ContextManifest.md").read_text(encoding="utf-8")
         self.assertIn("- Project Profile: core@4.0.0 + generic@4.0.0", manifest)
         self.assertIn(
             "- Profile Hash: sha256:" + ("a" * 64),
@@ -151,23 +151,23 @@ class StageContextTests(StageContextTestBase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(payload["ok"])
-        feed = self.task_dir / "FEED_DROP"
+        feed = self.task_dir / "FeedDrop"
         expected = {
-            "L1__PROJECT_OVERVIEW.md",
-            "L1__CODING_STANDARDS.md",
-            "L1__BUILD_AND_TEST.md",
-            "L2__PROJECT_BOARD.md",
-            "L2__ARCHITECTURE.md",
-            "L2__MODULE_MAP.md",
-            "L2__DEPENDENCIES.md",
-            "L3__Assets_Scripts_GameClock.cs",
-            "L3__Assets_UI_Hud.uxml.txt",
-            "L3__git_recent_context.txt",
+            "L1-ProjectOverview.md",
+            "L1-CodingStandards.md",
+            "L1-BuildAndTest.md",
+            "L2-ProjectBoard.md",
+            "L2-Architecture.md",
+            "L2-ModuleMap.md",
+            "L2-Dependencies.md",
+            "L3-Assets-Scripts-GameClock.cs",
+            "L3-Assets-UI-Hud.uxml.txt",
+            "L3-git-recent-context.txt",
         }
         self.assertEqual({path.name for path in feed.iterdir()}, expected)
-        self.assertFalse((feed / "L3__Assets_UI_Hud.uxml").exists())
-        manifest = (self.task_dir / "00_CONTEXT_MANIFEST.md").read_text(encoding="utf-8")
-        self.assertIn("`L3__Assets_UI_Hud.uxml.txt` | L3 | `Assets/UI/Hud.uxml`", manifest)
+        self.assertFalse((feed / "L3-Assets-UI-Hud.uxml").exists())
+        manifest = (self.task_dir / "00-ContextManifest.md").read_text(encoding="utf-8")
+        self.assertIn("`L3-Assets-UI-Hud.uxml.txt` | L3 | `Assets/UI/Hud.uxml`", manifest)
         self.assertIn("非 Git 工作区", manifest)
 
     def test_no_chat_safe_keeps_cold_extension(self) -> None:
@@ -181,9 +181,9 @@ class StageContextTests(StageContextTestBase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(payload["ok"])
-        feed = self.task_dir / "FEED_DROP"
-        self.assertTrue((feed / "L3__Assets_UI_Hud.uxml").is_file())
-        self.assertFalse((feed / "L3__Assets_UI_Hud.uxml.txt").exists())
+        feed = self.task_dir / "FeedDrop"
+        self.assertTrue((feed / "L3-Assets-UI-Hud.uxml").is_file())
+        self.assertFalse((feed / "L3-Assets-UI-Hud.uxml.txt").exists())
 
     def test_incremental_append_creates_round_and_preserves_baseline(self) -> None:
         self._write("src/one.py", "print('one')\n")
@@ -203,25 +203,25 @@ class StageContextTests(StageContextTestBase):
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["mode"], "need-files")
         self.assertEqual(payload["round"], 1)
-        feed = self.task_dir / "FEED_DROP"
-        self.assertTrue((feed / "L3__src_one.py").is_file())
-        self.assertFalse((feed / "L3__src_two.py").exists())
+        feed = self.task_dir / "FeedDrop"
+        self.assertTrue((feed / "L3-src-one.py").is_file())
+        self.assertFalse((feed / "L3-src-two.py").exists())
 
-        round_dir = self.task_dir / "NEED_FILES" / "ROUND_01"
-        self.assertTrue((round_dir / "L3__src_two.py").is_file())
-        self.assertTrue((round_dir / "ROUND_MANIFEST.md").is_file())
-        round_manifest = (round_dir / "ROUND_MANIFEST.md").read_text(
+        round_dir = self.task_dir / "NeedFiles" / "Round01"
+        self.assertTrue((round_dir / "L3-src-two.py").is_file())
+        self.assertTrue((round_dir / "RoundManifest.md").is_file())
+        round_manifest = (round_dir / "RoundManifest.md").read_text(
             encoding="utf-8"
         )
         self.assertIn("确认调用契约", round_manifest)
         self.assertIn(hashlib.sha256(source.read_bytes()).hexdigest(), round_manifest)
-        manifest = (self.task_dir / "00_CONTEXT_MANIFEST.md").read_text(
+        manifest = (self.task_dir / "00-ContextManifest.md").read_text(
             encoding="utf-8"
         )
         self.assertIn("Workflow Version: v4.0", manifest)
         self.assertIn("Need Files Rounds: 1\n\n## Token Budget", manifest)
-        self.assertIn("## NEED_FILES Round Index", manifest)
-        self.assertIn("### ROUND_01", manifest)
+        self.assertIn("## NeedFiles Round Index", manifest)
+        self.assertIn("### Round01", manifest)
         self.assertIn("确认调用契约", manifest)
         self.assertIn(
             hashlib.sha256(source.read_bytes()).hexdigest(),
@@ -236,13 +236,13 @@ class StageContextTests(StageContextTestBase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("reason", json.loads(result.stdout)["error"].lower())
-        self.assertFalse((self.task_dir / "NEED_FILES").exists())
+        self.assertFalse((self.task_dir / "NeedFiles").exists())
 
     def test_append_rejects_profile_identity_drift(self) -> None:
         self._write("src/one.py", "print('one')\n")
         self._write("src/two.py", "print('two')\n")
         self.assertEqual(self.run_stage("--files", "src/one.py").returncode, 0)
-        lock_path = self.root / "AI_Context" / "WORKFLOW_LOCK.toml"
+        lock_path = self.root / "AgentContext" / "WorkflowLock.toml"
         lock_path.write_text(
             lock_path.read_text(encoding="utf-8").replace(
                 "sha256:" + ("a" * 64),
@@ -262,12 +262,12 @@ class StageContextTests(StageContextTestBase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("Profile", json.loads(result.stdout)["error"])
-        self.assertFalse((self.task_dir / "NEED_FILES").exists())
+        self.assertFalse((self.task_dir / "NeedFiles").exists())
 
     def test_baseline_rebuild_rejects_profile_identity_drift(self) -> None:
         self._write("src/one.py", "print('one')\n")
         self.assertEqual(self.run_stage("--files", "src/one.py").returncode, 0)
-        lock_path = self.root / "AI_Context" / "WORKFLOW_LOCK.toml"
+        lock_path = self.root / "AgentContext" / "WorkflowLock.toml"
         lock_path.write_text(
             lock_path.read_text(encoding="utf-8").replace(
                 "sha256:" + ("a" * 64),
@@ -310,9 +310,9 @@ class StageContextTests(StageContextTestBase):
             ).returncode,
             0,
         )
-        manifest_path = self.task_dir / "00_CONTEXT_MANIFEST.md"
+        manifest_path = self.task_dir / "00-ContextManifest.md"
         first_round = manifest_path.read_text(encoding="utf-8").split(
-            "### ROUND_01", 1
+            "### Round01", 1
         )[1]
 
         result, payload = self.run_stage_json(
@@ -326,11 +326,11 @@ class StageContextTests(StageContextTestBase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(payload["round"], 2)
         self.assertTrue(
-            (self.task_dir / "NEED_FILES" / "ROUND_02" / "L3__src_two.py").is_file()
+            (self.task_dir / "NeedFiles" / "Round02" / "L3-src-two.py").is_file()
         )
         manifest = manifest_path.read_text(encoding="utf-8")
         self.assertIn(first_round.rstrip(), manifest)
-        self.assertIn("### ROUND_02", manifest)
+        self.assertIn("### Round02", manifest)
 
     def test_append_rejects_duplicate_content_without_creating_round(self) -> None:
         self._write("src/one.py", "print('one')\n")
@@ -347,12 +347,12 @@ class StageContextTests(StageContextTestBase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("没有新文件", json.loads(result.stdout)["error"])
-        self.assertFalse((self.task_dir / "NEED_FILES").exists())
+        self.assertFalse((self.task_dir / "NeedFiles").exists())
 
     def test_append_rejects_v30_manifest(self) -> None:
         self._write("src/one.py", "print('one')\n")
         self.assertEqual(self.run_stage("--files", "src/one.py").returncode, 0)
-        manifest_path = self.task_dir / "00_CONTEXT_MANIFEST.md"
+        manifest_path = self.task_dir / "00-ContextManifest.md"
         manifest_path.write_text(
             manifest_path.read_text(encoding="utf-8").replace(
                 "Workflow Version: v4.0", "Workflow Version: v3.0"
@@ -376,7 +376,7 @@ class StageContextTests(StageContextTestBase):
         self._write("src/base.py", "base\n")
         self._write("src/extra.py", "extra\n")
         self.assertEqual(self.run_stage("--files", "src/base.py").returncode, 0)
-        (self.task_dir / "NEED_FILES" / "ROUND_02").mkdir(parents=True)
+        (self.task_dir / "NeedFiles" / "Round02").mkdir(parents=True)
 
         result = self.run_stage(
             "--append",
@@ -393,7 +393,7 @@ class StageContextTests(StageContextTestBase):
     def test_append_rejects_flat_name_collision_without_writing_round(self) -> None:
         self._write("src/base.py", "base\n")
         self._write("a/b.py", "nested\n")
-        self._write("a_b.py", "flat\n")
+        self._write("a-b.py", "flat\n")
         self.assertEqual(self.run_stage("--files", "src/base.py").returncode, 0)
 
         result = self.run_stage(
@@ -402,13 +402,13 @@ class StageContextTests(StageContextTestBase):
             "碰撞",
             "--files",
             "a/b.py",
-            "a_b.py",
+            "a-b.py",
             "--json",
         )
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("冲突", json.loads(result.stdout)["error"])
-        self.assertFalse((self.task_dir / "NEED_FILES").exists())
+        self.assertFalse((self.task_dir / "NeedFiles").exists())
 
     def test_append_can_stage_changed_content_as_new_round(self) -> None:
         source = self._write("src/one.py", "print('old')\n")
@@ -425,14 +425,14 @@ class StageContextTests(StageContextTestBase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(payload["round"], 1)
-        staged = self.task_dir / "NEED_FILES" / "ROUND_01" / "L3__src_one.py"
+        staged = self.task_dir / "NeedFiles" / "Round01" / "L3-src-one.py"
         self.assertEqual(staged.read_text(encoding="utf-8"), "print('new')\n")
 
     def test_append_preserves_manifest_base_commit_in_result(self) -> None:
         self._write("src/base.py", "base\n")
         self._write("src/extra.py", "extra\n")
         self.assertEqual(self.run_stage("--files", "src/base.py").returncode, 0)
-        manifest_path = self.task_dir / "00_CONTEXT_MANIFEST.md"
+        manifest_path = self.task_dir / "00-ContextManifest.md"
         manifest = manifest_path.read_text(encoding="utf-8")
         manifest = re.sub(
             r"^- Base Commit:.*$",
@@ -477,7 +477,7 @@ class StageContextTests(StageContextTestBase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("基线", json.loads(result.stdout)["error"])
         self.assertTrue(
-            (self.task_dir / "NEED_FILES" / "ROUND_01" / "L3__src_two.py").is_file()
+            (self.task_dir / "NeedFiles" / "Round01" / "L3-src-two.py").is_file()
         )
 
     def test_baseline_rebuild_stays_blocked_even_if_round_directory_is_missing(self) -> None:
@@ -494,7 +494,7 @@ class StageContextTests(StageContextTestBase):
             ).returncode,
             0,
         )
-        shutil.rmtree(self.task_dir / "NEED_FILES")
+        shutil.rmtree(self.task_dir / "NeedFiles")
 
         result = self.run_stage("--files", "src/two.py", "--json")
 
@@ -505,15 +505,15 @@ class StageContextTests(StageContextTestBase):
         self._write("src/one.py", "print('one')\n")
         self._write("src/two.py", "print('two')\n")
         self.assertEqual(self.run_stage("--files", "src/one.py").returncode, 0)
-        feed = self.task_dir / "FEED_DROP"
+        feed = self.task_dir / "FeedDrop"
         (feed / "stale.txt").write_text("stale", encoding="utf-8")
 
         result = self.run_stage("--files", "src/two.py")
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((feed / "L3__src_one.py").exists())
+        self.assertFalse((feed / "L3-src-one.py").exists())
         self.assertFalse((feed / "stale.txt").exists())
-        self.assertTrue((feed / "L3__src_two.py").is_file())
+        self.assertTrue((feed / "L3-src-two.py").is_file())
 
     def test_from_list_combines_with_files(self) -> None:
         self._write("src/one.py", "print('one')\n")
@@ -529,9 +529,9 @@ class StageContextTests(StageContextTestBase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(payload["ok"])
-        feed = self.task_dir / "FEED_DROP"
-        self.assertTrue((feed / "L3__src_one.py").is_file())
-        self.assertTrue((feed / "L3__src_two.py").is_file())
+        feed = self.task_dir / "FeedDrop"
+        self.assertTrue((feed / "L3-src-one.py").is_file())
+        self.assertTrue((feed / "L3-src-two.py").is_file())
 
     def test_rejects_traversal_and_outside_absolute_path(self) -> None:
         outside = self.root.parent / "outside.txt"
@@ -544,9 +544,30 @@ class StageContextTests(StageContextTestBase):
             absolute = self.run_stage("--files", str(outside), "--json")
             self.assertEqual(absolute.returncode, 1)
             self.assertFalse(json.loads(absolute.stdout)["ok"])
-            self.assertFalse((self.task_dir / "FEED_DROP").exists())
+            self.assertFalse((self.task_dir / "FeedDrop").exists())
         finally:
             outside.unlink(missing_ok=True)
+
+    def test_stage_rejects_legacy_ai_context_layout(self) -> None:
+        shutil.rmtree(self.context)
+        legacy_task = self.root / "AI_Context" / "TASKS" / "GD-2026-0001"
+        legacy_task.mkdir(parents=True)
+        (self.root / "AI_Context" / "WORKFLOW_PROFILE.toml").write_text(
+            'schema_version = 1\nworkflow_version = "v4.0"\nname = "Legacy"\nlayers = ["core"]\n',
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [sys.executable, str(_CLI), "stage", str(legacy_task), "--json"],
+            cwd=self.root,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        payload = json.loads(result.stdout)
+        self.assertIn("AI_Context/", payload["error"])
+        self.assertIn("AgentContext/", payload["error"])
 
     def test_rejects_sensitive_file_names_but_allows_example_env(self) -> None:
         self._write("private/.env", "TOKEN=secret\n")
@@ -567,7 +588,7 @@ class StageContextTests(StageContextTestBase):
         self.assertTrue(json.loads(allowed.stdout)["ok"])
         self.assertEqual(secretary.returncode, 0, secretary.stderr)
         self.assertTrue(json.loads(secretary.stdout)["ok"])
-        manifest = (self.task_dir / "00_CONTEXT_MANIFEST.md").read_text(
+        manifest = (self.task_dir / "00-ContextManifest.md").read_text(
             encoding="utf-8"
         )
         self.assertNotIn("private/.env", manifest)
@@ -583,7 +604,7 @@ class StageContextTests(StageContextTestBase):
             for entry in payload["files"]
             if isinstance(entry, dict)
         }
-        self.assertEqual(staged["L3__src_mixed.txt"]["tokens"], 3)
+        self.assertEqual(staged["L3-src-mixed.txt"]["tokens"], 3)
         tokens = payload["tokens"]
         self.assertEqual(
             tokens["total"],
@@ -592,12 +613,12 @@ class StageContextTests(StageContextTestBase):
 
     def test_rejects_flat_name_collision(self) -> None:
         self._write("a/b.py", "print('nested')\n")
-        self._write("a_b.py", "print('flat')\n")
+        self._write("a-b.py", "print('flat')\n")
 
         result = self.run_stage(
             "--files",
             "a/b.py",
-            "a_b.py",
+            "a-b.py",
             "--json",
         )
 
@@ -638,6 +659,27 @@ class StageContextTests(StageContextTestBase):
             self.assertFalse(json.loads(result.stdout)["ok"])
         finally:
             outside.unlink(missing_ok=True)
+
+    def test_stage_rejects_legacy_ai_context_layout(self) -> None:
+        shutil.rmtree(self.context)
+        legacy_task = self.root / "AI_Context" / "TASKS" / "GD-2026-0001"
+        legacy_task.mkdir(parents=True)
+        (self.root / "AI_Context" / "WORKFLOW_PROFILE.toml").write_text(
+            'schema_version = 1\nworkflow_version = "v4.0"\nname = "Legacy"\nlayers = ["core"]\n',
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [sys.executable, str(_CLI), "stage", str(legacy_task), "--json"],
+            cwd=self.root,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        payload = json.loads(result.stdout)
+        self.assertIn("AI_Context/", payload["error"])
+        self.assertIn("AgentContext/", payload["error"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,13 +24,13 @@ PROFILE_HASH = "sha256:" + ("b" * 64)
 BASELINE_CONTENT = b"staged\n"
 BASELINE_HASH = hashlib.sha256(BASELINE_CONTENT).hexdigest()
 FEED_FILES = {
-    "L1__PROJECT_OVERVIEW.md": "AI_Context/PROJECT_OVERVIEW.md",
-    "L1__CODING_STANDARDS.md": "AI_Context/CODING_STANDARDS.md",
-    "L1__BUILD_AND_TEST.md": "AI_Context/BUILD_AND_TEST.md",
-    "L2__PROJECT_BOARD.md": "AI_Context/PROJECT_BOARD.md",
-    "L2__ARCHITECTURE.md": "AI_Context/ARCHITECTURE.md",
-    "L2__MODULE_MAP.md": "AI_Context/MODULE_MAP.md",
-    "L2__DEPENDENCIES.md": "AI_Context/DEPENDENCIES.md",
+    "L1-ProjectOverview.md": "AgentContext/ProjectOverview.md",
+    "L1-CodingStandards.md": "AgentContext/CodingStandards.md",
+    "L1-BuildAndTest.md": "AgentContext/BuildAndTest.md",
+    "L2-ProjectBoard.md": "AgentContext/ProjectBoard.md",
+    "L2-Architecture.md": "AgentContext/Architecture.md",
+    "L2-ModuleMap.md": "AgentContext/ModuleMap.md",
+    "L2-Dependencies.md": "AgentContext/Dependencies.md",
 }
 
 
@@ -176,7 +176,7 @@ def make_manifest(
         "| 暂存名 | 层级 | 原路径 | 估算 Token | SHA-256 |\n"
         "| --- | --- | --- | ---: | --- |\n"
         f"{table}\n\n"
-        "## NEED_FILES Round Index\n\n"
+        "## NeedFiles Round Index\n\n"
         f"{round_section}"
     )
 
@@ -190,11 +190,11 @@ def make_round_section(
 ) -> str:
     digest = hashlib.sha256(content).hexdigest()
     return (
-        f"### ROUND_{round_number:02d}\n\n"
+        f"### Round{round_number:02d}\n\n"
         "- Created At: 2026-11-16T12:30:00+08:00\n"
         "- Reason: 确认接口\n"
         f"- Source Commit: {COMMIT_HASH}\n"
-        f"- Round Manifest: `NEED_FILES/ROUND_{round_number:02d}/ROUND_MANIFEST.md`\n\n"
+        f"- Round Manifest: `NeedFiles/Round{round_number:02d}/RoundManifest.md`\n\n"
         "| 暂存名 | 层级 | 原路径 | 估算 Token | SHA-256 |\n"
         "| --- | --- | --- | ---: | --- |\n"
         f"| `{staged}` | L3 | `{source}` | 3 | {digest} |\n"
@@ -261,7 +261,7 @@ def make_exec_report(
 
 def make_acceptance(decision: str = "ACCEPT") -> str:
     return (
-        f"# ACCEPTANCE — {TASK_ID}\n"
+        f"# Acceptance — {TASK_ID}\n"
         "Workflow Version: v4.0\n\n"
         "| AC | Class | Executor | Expected | Result | Primary Evidence |\n"
         "| --- | --- | --- | --- | --- | --- |\n"
@@ -291,7 +291,7 @@ class ValidatorTestBase(unittest.TestCase):
             task_dir.mkdir()
             for name, content in files.items():
                 (task_dir / name).write_text(content, encoding="utf-8")
-            feed = task_dir / "FEED_DROP"
+            feed = task_dir / "FeedDrop"
             feed.mkdir()
             names = set(FEED_FILES) if feed_names is None else feed_names
             for name in names:
@@ -303,9 +303,9 @@ class ValidatorTestBase(unittest.TestCase):
                     target.write_bytes(content)
                 else:
                     target.write_text(content, encoding="utf-8")
-            context = task_dir.parent / "AI_Context"
+            context = task_dir.parent / "AgentContext"
             context.mkdir()
-            (context / "WORKFLOW_PROFILE.toml").write_text(
+            (context / "WorkflowProfile.toml").write_text(
                 "\n".join(
                     [
                         "schema_version = 1",
@@ -318,7 +318,7 @@ class ValidatorTestBase(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            (context / "WORKFLOW_LOCK.toml").write_text(
+            (context / "WorkflowLock.toml").write_text(
                 "\n".join(
                     [
                         "schema_version = 1",
@@ -343,30 +343,30 @@ class ValidatorTestBase(unittest.TestCase):
 
     def base_files(self, *, status: str = "APPROVED") -> dict[str, str]:
         return {
-            "TASK_BRIEF.md": make_brief(),
-            "00_CONTEXT_MANIFEST.md": make_manifest(),
-            "PLAN_v01.md": make_plan(status=status),
+            "TaskBrief.md": make_brief(),
+            "00-ContextManifest.md": make_manifest(),
+            "Plan-v01.md": make_plan(status=status),
         }
 
 
 class TestLatestVersionSelection(ValidatorTestBase):
     def test_latest_plan_selected_numerically(self) -> None:
         files = self.base_files()
-        files["PLAN_v02.md"] = make_plan(version="02")
-        files["APPROVAL_RECORD.md"] = make_approval(version="02")
+        files["Plan-v02.md"] = make_plan(version="02")
+        files["ApprovalRecord.md"] = make_approval(version="02")
 
         report = self.run_validate(files, "worker")
 
         self.assertTrue(report.ok, report.render())
-        detail = self.status_of(report, "4. PLAN").detail
-        self.assertIn("PLAN_v02.md", detail)
+        detail = self.status_of(report, "4. Plan").detail
+        self.assertIn("Plan-v02.md", detail)
         self.assertIn("共 2 个版本", detail)
 
     def test_latest_execution_report_selected(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report(conclusion="FAIL")
-        files["EXECUTION_REPORT_A02.md"] = make_exec_report(
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report(conclusion="FAIL")
+        files["ExecutionReport-A02.md"] = make_exec_report(
             attempt="02", conclusion="PASS"
         )
 
@@ -374,15 +374,15 @@ class TestLatestVersionSelection(ValidatorTestBase):
 
         self.assertTrue(report.ok, report.render())
         self.assertIn(
-            "EXECUTION_REPORT_A02.md",
-            self.status_of(report, "6. EXECUTION").detail,
+            "ExecutionReport-A02.md",
+            self.status_of(report, "6. Execution").detail,
         )
 
 
 class TestContextManifest(ValidatorTestBase):
     def test_task_brief_profile_hash_must_match_lock(self) -> None:
         files = self.base_files(status="DRAFT")
-        files["TASK_BRIEF.md"] = make_brief().replace(
+        files["TaskBrief.md"] = make_brief().replace(
             PROFILE_HASH,
             "sha256:" + ("d" * 64),
         )
@@ -394,7 +394,7 @@ class TestContextManifest(ValidatorTestBase):
 
     def test_plan_profile_hash_must_match_lock(self) -> None:
         files = self.base_files(status="DRAFT")
-        files["PLAN_v01.md"] = make_plan(status="DRAFT").replace(
+        files["Plan-v01.md"] = make_plan(status="DRAFT").replace(
             PROFILE_HASH,
             "sha256:" + ("e" * 64),
         )
@@ -406,7 +406,7 @@ class TestContextManifest(ValidatorTestBase):
 
     def test_profile_hash_must_match_workflow_lock(self) -> None:
         files = self.base_files(status="DRAFT")
-        files["00_CONTEXT_MANIFEST.md"] = make_manifest(
+        files["00-ContextManifest.md"] = make_manifest(
             profile_hash="sha256:" + ("c" * 64)
         )
 
@@ -417,7 +417,7 @@ class TestContextManifest(ValidatorTestBase):
 
     def test_manifest_requires_v40_workflow_version(self) -> None:
         files = self.base_files(status="DRAFT")
-        files["00_CONTEXT_MANIFEST.md"] = make_manifest(workflow_version="v3.0")
+        files["00-ContextManifest.md"] = make_manifest(workflow_version="v3.0")
 
         report = self.run_validate(files, "planner")
 
@@ -427,12 +427,12 @@ class TestContextManifest(ValidatorTestBase):
     def test_valid_round_manifest_and_entities_pass(self) -> None:
         content = b"additional context\n"
         files = self.base_files(status="DRAFT")
-        files["00_CONTEXT_MANIFEST.md"] = make_manifest(
+        files["00-ContextManifest.md"] = make_manifest(
             round_count=1,
             round_section=make_round_section(
                 1,
                 source="src/extra.py",
-                staged="L3__src_extra.py",
+                staged="L3-src-extra.py",
                 content=content,
             ),
         )
@@ -441,8 +441,8 @@ class TestContextManifest(ValidatorTestBase):
             files,
             "planner",
             extra_files={
-                "NEED_FILES/ROUND_01/L3__src_extra.py": content,
-                "NEED_FILES/ROUND_01/ROUND_MANIFEST.md": "# ROUND 01\n",
+                "NeedFiles/Round01/L3-src-extra.py": content,
+                "NeedFiles/Round01/RoundManifest.md": "# ROUND 01\n",
             },
         )
 
@@ -450,12 +450,12 @@ class TestContextManifest(ValidatorTestBase):
 
     def test_round_manifest_hash_mismatch_fails(self) -> None:
         files = self.base_files(status="DRAFT")
-        files["00_CONTEXT_MANIFEST.md"] = make_manifest(
+        files["00-ContextManifest.md"] = make_manifest(
             round_count=1,
             round_section=make_round_section(
                 1,
                 source="src/extra.py",
-                staged="L3__src_extra.py",
+                staged="L3-src-extra.py",
                 content=b"expected\n",
             ),
         )
@@ -464,8 +464,8 @@ class TestContextManifest(ValidatorTestBase):
             files,
             "planner",
             extra_files={
-                "NEED_FILES/ROUND_01/L3__src_extra.py": b"different\n",
-                "NEED_FILES/ROUND_01/ROUND_MANIFEST.md": "# ROUND 01\n",
+                "NeedFiles/Round01/L3-src-extra.py": b"different\n",
+                "NeedFiles/Round01/RoundManifest.md": "# ROUND 01\n",
             },
         )
 
@@ -475,12 +475,12 @@ class TestContextManifest(ValidatorTestBase):
     def test_round_gap_or_missing_round_manifest_fails(self) -> None:
         content = b"additional context\n"
         files = self.base_files(status="DRAFT")
-        files["00_CONTEXT_MANIFEST.md"] = make_manifest(
+        files["00-ContextManifest.md"] = make_manifest(
             round_count=1,
             round_section=make_round_section(
                 1,
                 source="src/extra.py",
-                staged="L3__src_extra.py",
+                staged="L3-src-extra.py",
                 content=content,
             ),
         )
@@ -489,8 +489,8 @@ class TestContextManifest(ValidatorTestBase):
             files,
             "planner",
             extra_files={
-                "NEED_FILES/ROUND_01/L3__src_extra.py": content,
-                "NEED_FILES/ROUND_02/ROUND_MANIFEST.md": "# ROUND 02\n",
+                "NeedFiles/Round01/L3-src-extra.py": content,
+                "NeedFiles/Round02/RoundManifest.md": "# ROUND 02\n",
             },
         )
 
@@ -500,12 +500,12 @@ class TestContextManifest(ValidatorTestBase):
     def test_round_files_must_remain_flat(self) -> None:
         content = b"additional context\n"
         files = self.base_files(status="DRAFT")
-        files["00_CONTEXT_MANIFEST.md"] = make_manifest(
+        files["00-ContextManifest.md"] = make_manifest(
             round_count=1,
             round_section=make_round_section(
                 1,
                 source="src/extra.py",
-                staged="L3__src_extra.py",
+                staged="L3-src-extra.py",
                 content=content,
             ),
         )
@@ -514,9 +514,9 @@ class TestContextManifest(ValidatorTestBase):
             files,
             "planner",
             extra_files={
-                "NEED_FILES/ROUND_01/L3__src_extra.py": content,
-                "NEED_FILES/ROUND_01/ROUND_MANIFEST.md": "# ROUND 01\n",
-                "NEED_FILES/ROUND_01/nested/extra.txt": "nested\n",
+                "NeedFiles/Round01/L3-src-extra.py": content,
+                "NeedFiles/Round01/RoundManifest.md": "# ROUND 01\n",
+                "NeedFiles/Round01/nested/extra.txt": "nested\n",
             },
         )
 
@@ -527,16 +527,16 @@ class TestContextManifest(ValidatorTestBase):
         report = self.run_validate(self.base_files(status="DRAFT"), "planner")
 
         self.assertTrue(report.ok, report.render())
-        self.assertEqual(self.status_of(report, "2. CONTEXT").status, "PASS")
+        self.assertEqual(self.status_of(report, "2. Context").status, "PASS")
 
     def test_missing_manifest_fails(self) -> None:
         files = self.base_files(status="DRAFT")
-        files.pop("00_CONTEXT_MANIFEST.md")
+        files.pop("00-ContextManifest.md")
 
         report = self.run_validate(files, "planner")
 
         self.assertFalse(report.ok)
-        self.assertEqual(self.status_of(report, "2. CONTEXT").status, "FAIL")
+        self.assertEqual(self.status_of(report, "2. Context").status, "FAIL")
 
     def test_empty_feed_drop_fails(self) -> None:
         report = self.run_validate(
@@ -546,11 +546,11 @@ class TestContextManifest(ValidatorTestBase):
         )
 
         self.assertFalse(report.ok)
-        self.assertIn("FEED_DROP", report.render())
+        self.assertIn("FeedDrop", report.render())
 
     def test_missing_mapped_file_fails(self) -> None:
         names = set(FEED_FILES)
-        names.remove("L2__MODULE_MAP.md")
+        names.remove("L2-ModuleMap.md")
 
         report = self.run_validate(
             self.base_files(status="DRAFT"),
@@ -567,7 +567,7 @@ class TestContextManifest(ValidatorTestBase):
             files,
             "planner",
             extra_files={
-                "FEED_DROP/L2__MODULE_MAP.md": b"tampered\n",
+                "FeedDrop/L2-ModuleMap.md": b"tampered\n",
             },
         )
 
@@ -586,8 +586,8 @@ class TestContextManifest(ValidatorTestBase):
 
     def test_manifest_mapping_traversal_fails(self) -> None:
         files = self.base_files(status="DRAFT")
-        files["00_CONTEXT_MANIFEST.md"] = make_manifest(
-            extra_rows=[("L3__escape.txt", "L3", "../outside.txt", 1)]
+        files["00-ContextManifest.md"] = make_manifest(
+            extra_rows=[("L3-escape.txt", "L3", "../outside.txt", 1)]
         )
 
         report = self.run_validate(files, "planner")
@@ -597,8 +597,8 @@ class TestContextManifest(ValidatorTestBase):
 
     def test_manifest_commit_placeholder_fails_worker(self) -> None:
         files = self.base_files()
-        files["00_CONTEXT_MANIFEST.md"] = make_manifest("<当前 commit>")
-        files["APPROVAL_RECORD.md"] = make_approval()
+        files["00-ContextManifest.md"] = make_manifest("<当前 commit>")
+        files["ApprovalRecord.md"] = make_approval()
 
         report = self.run_validate(files, "worker")
 
@@ -608,19 +608,19 @@ class TestContextManifest(ValidatorTestBase):
     def test_recon_report_uses_context_manifest_section(self) -> None:
         files = self.base_files(status="DRAFT")
         headings = "\n".join(f"## {section}" for section in vh.RECON_SECTIONS)
-        files["RECON_REPORT.md"] = f"# RECON\n{headings}\n正文。\n"
+        files["ReconReport.md"] = f"# RECON\n{headings}\n正文。\n"
 
         report = self.run_validate(files, "planner")
 
         self.assertTrue(report.ok, report.render())
-        self.assertEqual(self.status_of(report, "3. RECON").status, "PASS")
+        self.assertEqual(self.status_of(report, "3. Recon").status, "PASS")
 
 
 class TestPlaceholderRejection(ValidatorTestBase):
     def test_template_conclusion_line_rejected(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report(
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report(
             conclusion="PASS / PASS WITH WARNINGS / FAIL / BLOCKED / NOT RUN"
         )
 
@@ -631,7 +631,7 @@ class TestPlaceholderRejection(ValidatorTestBase):
 
     def test_angle_placeholder_field_rejected(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval().replace(
+        files["ApprovalRecord.md"] = make_approval().replace(
             "Approver: 用户", "Approver: <批准人>"
         )
 
@@ -642,7 +642,7 @@ class TestPlaceholderRejection(ValidatorTestBase):
 
     def test_scope_list_placeholder_rejected(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval().replace(
+        files["ApprovalRecord.md"] = make_approval().replace(
             "- MODIFY src/app/**",
             "- MODIFY <待填路径>",
         )
@@ -654,20 +654,20 @@ class TestPlaceholderRejection(ValidatorTestBase):
 
     def test_acceptance_option_line_rejected(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report()
-        files["ACCEPTANCE.md"] = make_acceptance(
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report()
+        files["Acceptance.md"] = make_acceptance(
             "ACCEPT / ACCEPT WITH FOLLOW-UP / REJECT"
         )
 
         report = self.run_validate(files, "archive")
 
         self.assertFalse(report.ok)
-        self.assertEqual(self.status_of(report, "7. ACCEPTANCE").status, "FAIL")
+        self.assertEqual(self.status_of(report, "7. Acceptance").status, "FAIL")
 
     def test_full_value_angle_text_in_business_doc_allowed(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval().replace(
+        files["ApprovalRecord.md"] = make_approval().replace(
             "Conditions: 无", "Conditions: 保留 List<int> 兼容"
         )
 
@@ -680,8 +680,8 @@ class TestCommitAndDecisionForms(ValidatorTestBase):
     def test_non_git_timestamp_passes_planner(self) -> None:
         files = self.base_files(status="DRAFT")
         timestamp = "无 Git 工作区，可恢复副本时间 2026-11-16 14:00"
-        files["00_CONTEXT_MANIFEST.md"] = make_manifest(timestamp)
-        files["PLAN_v01.md"] = make_plan(status="DRAFT").replace(
+        files["00-ContextManifest.md"] = make_manifest(timestamp)
+        files["Plan-v01.md"] = make_plan(status="DRAFT").replace(
             COMMIT_HASH, timestamp
         )
 
@@ -696,29 +696,29 @@ class TestCommitAndDecisionForms(ValidatorTestBase):
             "APPROVED WITH CONDITIONS",
         ):
             files = self.base_files()
-            files["APPROVAL_RECORD.md"] = make_approval(decision=decision)
+            files["ApprovalRecord.md"] = make_approval(decision=decision)
             report = self.run_validate(files, "worker")
             self.assertTrue(report.ok, f"{decision}\n{report.render()}")
 
     def test_approval_option_separator_rejected(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval(
+        files["ApprovalRecord.md"] = make_approval(
             decision="APPROVED / APPROVED_WITH_CONDITIONS"
         )
 
         report = self.run_validate(files, "worker")
 
         self.assertFalse(report.ok)
-        self.assertEqual(self.status_of(report, "5. APPROVAL").status, "FAIL")
+        self.assertEqual(self.status_of(report, "5. Approval").status, "FAIL")
 
 
 class TestV40TaskContracts(ValidatorTestBase):
     def test_task_brief_requires_workflow_version(self) -> None:
         files = self.base_files()
-        files["TASK_BRIEF.md"] = make_brief().replace(
+        files["TaskBrief.md"] = make_brief().replace(
             "Workflow Version: v4.0\n", ""
         )
-        files["APPROVAL_RECORD.md"] = make_approval()
+        files["ApprovalRecord.md"] = make_approval()
 
         report = self.run_validate(files, "worker")
 
@@ -727,8 +727,8 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_plan_requires_workflow_version(self) -> None:
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan().replace("Workflow Version: v4.0\n", "")
-        files["APPROVAL_RECORD.md"] = make_approval()
+        files["Plan-v01.md"] = make_plan().replace("Workflow Version: v4.0\n", "")
+        files["ApprovalRecord.md"] = make_approval()
 
         report = self.run_validate(files, "worker")
 
@@ -737,11 +737,11 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_plan_requires_each_ac_class_and_evidence(self) -> None:
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan().replace(
+        files["Plan-v01.md"] = make_plan().replace(
             "| AC-01 | WORKER_AUTOMATABLE | WORKER | 测试通过 | TEST_RESULT+LOG |",
             "| AC-01 |  | WORKER | 测试通过 |  |",
         )
-        files["APPROVAL_RECORD.md"] = make_approval()
+        files["ApprovalRecord.md"] = make_approval()
 
         report = self.run_validate(files, "worker")
 
@@ -750,10 +750,10 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_worker_automatable_rejects_screenshot_primary_evidence(self) -> None:
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan().replace(
+        files["Plan-v01.md"] = make_plan().replace(
             "TEST_RESULT+LOG", "SCREENSHOT"
         )
-        files["APPROVAL_RECORD.md"] = make_approval()
+        files["ApprovalRecord.md"] = make_approval()
 
         report = self.run_validate(files, "worker")
 
@@ -762,11 +762,11 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_test_plan_must_cover_every_ac(self) -> None:
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan().replace(
+        files["Plan-v01.md"] = make_plan().replace(
             "| AC-01 | python -m unittest | . | exit 0 |",
             "| AC-02 | python -m unittest | . | exit 0 |",
         )
-        files["APPROVAL_RECORD.md"] = make_approval()
+        files["ApprovalRecord.md"] = make_approval()
 
         report = self.run_validate(files, "worker")
 
@@ -775,12 +775,12 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_gui_worker_executor_requires_matching_authorization(self) -> None:
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan().replace(
+        files["Plan-v01.md"] = make_plan().replace(
             "| AC-01 | WORKER_AUTOMATABLE | WORKER | 测试通过 | TEST_RESULT+LOG |",
             "| AC-01 | UNITY_GUI_REQUIRED | WORKER_COMPUTER_USE | "
             "场景通过 | OBSERVATION |",
         )
-        files["APPROVAL_RECORD.md"] = make_approval()
+        files["ApprovalRecord.md"] = make_approval()
 
         report = self.run_validate(files, "worker")
 
@@ -793,12 +793,12 @@ class TestV40TaskContracts(ValidatorTestBase):
             "SCOPE=Assets/Tests/**"
         )
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan().replace(
+        files["Plan-v01.md"] = make_plan().replace(
             "| AC-01 | WORKER_AUTOMATABLE | WORKER | 测试通过 | TEST_RESULT+LOG |",
             "| AC-01 | UNITY_GUI_REQUIRED | WORKER_COMPUTER_USE | "
             "场景通过 | OBSERVATION |",
         ).replace("Computer-Use Authorization: NONE", f"Computer-Use Authorization: {authorization}")
-        files["APPROVAL_RECORD.md"] = make_approval().replace(
+        files["ApprovalRecord.md"] = make_approval().replace(
             "Computer-Use Authorization: NONE",
             f"Computer-Use Authorization: {authorization}",
         )
@@ -809,7 +809,7 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_incomplete_computer_use_authorization_is_rejected(self) -> None:
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan().replace(
+        files["Plan-v01.md"] = make_plan().replace(
             "| AC-01 | WORKER_AUTOMATABLE | WORKER | 测试通过 | TEST_RESULT+LOG |",
             "| AC-01 | UNITY_GUI_REQUIRED | WORKER_COMPUTER_USE | "
             "场景通过 | OBSERVATION |",
@@ -817,7 +817,7 @@ class TestV40TaskContracts(ValidatorTestBase):
             "Computer-Use Authorization: NONE",
             "Computer-Use Authorization: AUTHORIZED: TARGET=Unity Editor",
         )
-        files["APPROVAL_RECORD.md"] = make_approval().replace(
+        files["ApprovalRecord.md"] = make_approval().replace(
             "Computer-Use Authorization: NONE",
             "Computer-Use Authorization: AUTHORIZED: TARGET=Unity Editor",
         )
@@ -829,7 +829,7 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_approval_write_boundaries_must_match_plan(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval().replace(
+        files["ApprovalRecord.md"] = make_approval().replace(
             "- MODIFY src/app/**", "- MODIFY scripts/**"
         )
 
@@ -840,10 +840,10 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_plan_and_approval_base_commit_must_match(self) -> None:
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan().replace(
+        files["Plan-v01.md"] = make_plan().replace(
             COMMIT_HASH, "f" * 40
         )
-        files["APPROVAL_RECORD.md"] = make_approval()
+        files["ApprovalRecord.md"] = make_approval()
 
         report = self.run_validate(files, "worker")
 
@@ -852,7 +852,7 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_plan_base_commit_must_match_manifest(self) -> None:
         files = self.base_files(status="DRAFT")
-        files["PLAN_v01.md"] = make_plan(status="DRAFT").replace(
+        files["Plan-v01.md"] = make_plan(status="DRAFT").replace(
             COMMIT_HASH, "f" * 40
         )
 
@@ -863,7 +863,7 @@ class TestV40TaskContracts(ValidatorTestBase):
 
     def test_approval_computer_use_authorization_must_match_plan(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval().replace(
+        files["ApprovalRecord.md"] = make_approval().replace(
             "Computer-Use Authorization: NONE",
             "Computer-Use Authorization: AUTHORIZED Unity Editor:open_scene",
         )
@@ -877,8 +877,8 @@ class TestV40TaskContracts(ValidatorTestBase):
 class TestV40EvidenceContracts(ValidatorTestBase):
     def test_execution_report_ac_set_must_match_plan(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report().replace(
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report().replace(
             "| AC-01 | PASS | TEST_RESULT+LOG | evidence.log |",
             "| AC-02 | PASS | TEST_RESULT+LOG | evidence.log |",
         )
@@ -890,8 +890,8 @@ class TestV40EvidenceContracts(ValidatorTestBase):
 
     def test_computer_use_yes_requires_authorization_and_details(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report().replace(
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report().replace(
             "Computer-Use Used: NO", "Computer-Use Used: YES"
         )
 
@@ -902,8 +902,8 @@ class TestV40EvidenceContracts(ValidatorTestBase):
 
     def test_execution_report_rejects_unknown_ac_result(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report().replace(
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report().replace(
             "| AC-01 | PASS |", "| AC-01 | MAYBE |"
         )
 
@@ -914,9 +914,9 @@ class TestV40EvidenceContracts(ValidatorTestBase):
 
     def test_acceptance_ac_set_must_match_plan(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report()
-        files["ACCEPTANCE.md"] = make_acceptance().replace("AC-01", "AC-02")
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report()
+        files["Acceptance.md"] = make_acceptance().replace("AC-01", "AC-02")
 
         report = self.run_validate(files, "archive")
 
@@ -925,9 +925,9 @@ class TestV40EvidenceContracts(ValidatorTestBase):
 
     def test_unjustified_unplanned_change_fails_acceptance(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report()
-        files["ACCEPTANCE.md"] = make_acceptance().replace(
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report()
+        files["Acceptance.md"] = make_acceptance().replace(
             "| none | NOT APPLICABLE | 无未计划改动 |",
             "| src/app/extra.py | UNJUSTIFIED | 不属于目标 |",
         )
@@ -939,12 +939,12 @@ class TestV40EvidenceContracts(ValidatorTestBase):
 
     def test_acceptance_visual_evidence_requires_observation_notes(self) -> None:
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan().replace(
+        files["Plan-v01.md"] = make_plan().replace(
             "| AC-01 | WORKER_AUTOMATABLE | WORKER | 测试通过 | TEST_RESULT+LOG |",
             "| AC-01 | UNITY_GUI_REQUIRED | CEO | 场景通过 | OBSERVATION |",
         )
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report().replace(
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report().replace(
             "| AC-01 | PASS | TEST_RESULT+LOG | evidence.log |",
             "| AC-01 | PASS | OBSERVATION | capture.png |",
         ).replace(
@@ -954,7 +954,7 @@ class TestV40EvidenceContracts(ValidatorTestBase):
             "Visual Expected: HUD 对齐\n"
             "Conclusion: PASS",
         )
-        files["ACCEPTANCE.md"] = make_acceptance().replace(
+        files["Acceptance.md"] = make_acceptance().replace(
             "| AC-01 | WORKER_AUTOMATABLE | WORKER | 导出可用 | PASS | TEST_RESULT+LOG |",
             "| AC-01 | UNITY_GUI_REQUIRED | CEO | 场景通过 | PASS | OBSERVATION |",
         )
@@ -962,13 +962,13 @@ class TestV40EvidenceContracts(ValidatorTestBase):
         report = self.run_validate(files, "archive")
 
         self.assertFalse(report.ok)
-        self.assertIn("ACCEPTANCE 视觉", report.render())
+        self.assertIn("Acceptance 视觉", report.render())
 
 
 class TestCrossFileConsistency(ValidatorTestBase):
     def test_combined_task_id_and_plan_header_accepted(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval().replace(
+        files["ApprovalRecord.md"] = make_approval().replace(
             f"Task ID: {TASK_ID}\nApproved Plan: v01",
             f"Task ID / Approved Plan: {TASK_ID} / v01",
         )
@@ -979,8 +979,8 @@ class TestCrossFileConsistency(ValidatorTestBase):
 
     def test_plan_body_version_mismatch_rejected(self) -> None:
         files = self.base_files()
-        files["PLAN_v01.md"] = make_plan(version="02")
-        files["APPROVAL_RECORD.md"] = make_approval()
+        files["Plan-v01.md"] = make_plan(version="02")
+        files["ApprovalRecord.md"] = make_approval()
 
         report = self.run_validate(files, "worker")
 
@@ -989,7 +989,7 @@ class TestCrossFileConsistency(ValidatorTestBase):
 
     def test_approval_task_id_mismatch_rejected(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval().replace(
+        files["ApprovalRecord.md"] = make_approval().replace(
             TASK_ID, "GD-2026-9999"
         )
 
@@ -1000,8 +1000,8 @@ class TestCrossFileConsistency(ValidatorTestBase):
 
     def test_execution_report_task_id_mismatch_rejected(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report(
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report(
             task_id="GD-2026-9999"
         )
 
@@ -1012,8 +1012,8 @@ class TestCrossFileConsistency(ValidatorTestBase):
 
     def test_execution_report_version_mismatch_rejected(self) -> None:
         files = self.base_files()
-        files["APPROVAL_RECORD.md"] = make_approval()
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report(version="99")
+        files["ApprovalRecord.md"] = make_approval()
+        files["ExecutionReport-A01.md"] = make_exec_report(version="99")
 
         report = self.run_validate(files, "watchdog")
 
@@ -1026,7 +1026,7 @@ class TestL0FastTrack(ValidatorTestBase):
 
     def test_l0_mini_brief_passes_worker(self) -> None:
         report = self.run_validate(
-            {"TASK_BRIEF.md": self.MINI_BRIEF},
+            {"TaskBrief.md": self.MINI_BRIEF},
             "worker",
             l0=True,
             feed_names=set(),
@@ -1046,7 +1046,7 @@ class TestL0FastTrack(ValidatorTestBase):
             "文件范围: src/app/interfaces/cli.py\n"
         )
         report = self.run_validate(
-            {"TASK_BRIEF.md": brief},
+            {"TaskBrief.md": brief},
             "worker",
             l0=True,
             feed_names=set(),
@@ -1055,44 +1055,44 @@ class TestL0FastTrack(ValidatorTestBase):
 
     def test_l0_rejects_any_non_l0_plan(self) -> None:
         files = {
-            "TASK_BRIEF.md": self.MINI_BRIEF,
-            "PLAN_v01.md": make_plan(level="L1", version="01"),
-            "PLAN_v02.md": make_plan(level="L0", version="02"),
+            "TaskBrief.md": self.MINI_BRIEF,
+            "Plan-v01.md": make_plan(level="L1", version="01"),
+            "Plan-v02.md": make_plan(level="L0", version="02"),
         }
         report = self.run_validate(files, "worker", l0=True, feed_names=set())
 
         self.assertFalse(report.ok)
         self.assertEqual(self.status_of(report, "4d.").status, "FAIL")
-        self.assertIn("PLAN_v01.md", self.status_of(report, "4d.").detail)
+        self.assertIn("Plan-v01.md", self.status_of(report, "4d.").detail)
 
     def test_l0_accepts_only_l0_plans(self) -> None:
         files = {
-            "TASK_BRIEF.md": self.MINI_BRIEF,
-            "PLAN_v01.md": make_plan(level="L0", version="01"),
-            "PLAN_v02.md": make_plan(level="L0", version="02"),
+            "TaskBrief.md": self.MINI_BRIEF,
+            "Plan-v01.md": make_plan(level="L0", version="01"),
+            "Plan-v02.md": make_plan(level="L0", version="02"),
         }
         report = self.run_validate(files, "worker", l0=True, feed_names=set())
         self.assertTrue(report.ok, report.render())
 
     def test_l0_watchdog_requires_execution_report(self) -> None:
-        files = {"TASK_BRIEF.md": self.MINI_BRIEF}
+        files = {"TaskBrief.md": self.MINI_BRIEF}
         report = self.run_validate(files, "watchdog", l0=True, feed_names=set())
         self.assertFalse(report.ok)
-        self.assertEqual(self.status_of(report, "6. EXECUTION").status, "FAIL")
+        self.assertEqual(self.status_of(report, "6. Execution").status, "FAIL")
 
-        files["EXECUTION_REPORT_A01.md"] = make_exec_report()
+        files["ExecutionReport-A01.md"] = make_exec_report()
         report = self.run_validate(files, "watchdog", l0=True, feed_names=set())
         self.assertTrue(report.ok, report.render())
 
     def test_l0_archive_requires_acceptance(self) -> None:
         files = {
-            "TASK_BRIEF.md": self.MINI_BRIEF,
-            "EXECUTION_REPORT_A01.md": make_exec_report(),
+            "TaskBrief.md": self.MINI_BRIEF,
+            "ExecutionReport-A01.md": make_exec_report(),
         }
         report = self.run_validate(files, "archive", l0=True, feed_names=set())
         self.assertFalse(report.ok)
 
-        files["ACCEPTANCE.md"] = make_acceptance()
+        files["Acceptance.md"] = make_acceptance()
         report = self.run_validate(files, "archive", l0=True, feed_names=set())
         self.assertTrue(report.ok, report.render())
 
@@ -1100,16 +1100,16 @@ class TestL0FastTrack(ValidatorTestBase):
 class TestCliContract(unittest.TestCase):
     def test_json_outer_structure(self) -> None:
         files = {
-            "TASK_BRIEF.md": make_brief(),
-            "00_CONTEXT_MANIFEST.md": make_manifest(),
-            "PLAN_v01.md": make_plan(status="DRAFT"),
+            "TaskBrief.md": make_brief(),
+            "00-ContextManifest.md": make_manifest(),
+            "Plan-v01.md": make_plan(status="DRAFT"),
         }
         with tempfile.TemporaryDirectory() as tmp:
             task_dir = Path(tmp) / TASK_ID
             task_dir.mkdir()
             for name, content in files.items():
                 (task_dir / name).write_text(content, encoding="utf-8")
-            feed = task_dir / "FEED_DROP"
+            feed = task_dir / "FeedDrop"
             feed.mkdir()
             for name in FEED_FILES:
                 (feed / name).write_bytes(BASELINE_CONTENT)
@@ -1157,24 +1157,24 @@ class TestAutomaticDiffAudit(unittest.TestCase):
     def setUp(self) -> None:
         self._temp = tempfile.TemporaryDirectory()
         self.project = Path(self._temp.name) / "project"
-        self.task_dir = self.project / "AI_Context" / "TASKS" / TASK_ID
+        self.task_dir = self.project / "AgentContext" / "Tasks" / TASK_ID
         self.project.mkdir(parents=True)
         for name, content in {
-            "AI_Context/PROJECT_OVERVIEW.md": "# Overview\n",
-            "AI_Context/CODING_STANDARDS.md": "# Standards\n",
-            "AI_Context/BUILD_AND_TEST.md": "# Build\n",
-            "AI_Context/PROJECT_BOARD.md": "# Board\n",
-            "AI_Context/ARCHITECTURE.md": "# Architecture\n",
-            "AI_Context/MODULE_MAP.md": "# Modules\n",
-            "AI_Context/DEPENDENCIES.md": "# Dependencies\n",
-            "AI_Context/WORKFLOW_PROFILE.toml": (
+            "AgentContext/ProjectOverview.md": "# Overview\n",
+            "AgentContext/CodingStandards.md": "# Standards\n",
+            "AgentContext/BuildAndTest.md": "# Build\n",
+            "AgentContext/ProjectBoard.md": "# Board\n",
+            "AgentContext/Architecture.md": "# Architecture\n",
+            "AgentContext/ModuleMap.md": "# Modules\n",
+            "AgentContext/Dependencies.md": "# Dependencies\n",
+            "AgentContext/WorkflowProfile.toml": (
                 "schema_version = 1\n"
                 'workflow_version = "v4.0"\n'
                 'name = "Test Project"\n'
                 'layers = ["core", "generic"]\n'
                 "[parameters]\n"
             ),
-            "AI_Context/WORKFLOW_LOCK.toml": (
+            "AgentContext/WorkflowLock.toml": (
                 "schema_version = 1\n"
                 'kit_version = "4.0.0"\n'
                 'workflow_version = "v4.0"\n'
@@ -1219,25 +1219,25 @@ class TestAutomaticDiffAudit(unittest.TestCase):
 
     def _write_task_documents(self) -> None:
         self.task_dir.mkdir(parents=True)
-        (self.task_dir / "TASK_BRIEF.md").write_text(make_brief(), encoding="utf-8")
-        (self.task_dir / "00_CONTEXT_MANIFEST.md").write_text(
+        (self.task_dir / "TaskBrief.md").write_text(make_brief(), encoding="utf-8")
+        (self.task_dir / "00-ContextManifest.md").write_text(
             make_manifest(commit=self.base_commit), encoding="utf-8"
         )
-        (self.task_dir / "PLAN_v01.md").write_text(
+        (self.task_dir / "Plan-v01.md").write_text(
             make_plan().replace(COMMIT_HASH, self.base_commit),
             encoding="utf-8",
         )
-        (self.task_dir / "APPROVAL_RECORD.md").write_text(
+        (self.task_dir / "ApprovalRecord.md").write_text(
             make_approval().replace(COMMIT_HASH, self.base_commit),
             encoding="utf-8",
         )
-        (self.task_dir / "EXECUTION_REPORT_A01.md").write_text(
+        (self.task_dir / "ExecutionReport-A01.md").write_text(
             make_exec_report(), encoding="utf-8"
         )
-        (self.task_dir / "ACCEPTANCE.md").write_text(
+        (self.task_dir / "Acceptance.md").write_text(
             make_acceptance(), encoding="utf-8"
         )
-        feed = self.task_dir / "FEED_DROP"
+        feed = self.task_dir / "FeedDrop"
         feed.mkdir()
         for name in FEED_FILES:
             (feed / name).write_bytes(BASELINE_CONTENT)
@@ -1263,13 +1263,13 @@ class TestAutomaticDiffAudit(unittest.TestCase):
         self.assertIn("pyproject.toml", report.render())
 
     def test_basename_forbidden_pattern_matches_nested_asset(self) -> None:
-        plan_path = self.task_dir / "PLAN_v01.md"
+        plan_path = self.task_dir / "Plan-v01.md"
         plan = plan_path.read_text(encoding="utf-8").replace(
             "- `pyproject.toml`",
             "- `pyproject.toml`\n- `*.prefab`",
         )
         plan_path.write_text(plan, encoding="utf-8")
-        approval_path = self.task_dir / "APPROVAL_RECORD.md"
+        approval_path = self.task_dir / "ApprovalRecord.md"
         approval = approval_path.read_text(encoding="utf-8").replace(
             "- pyproject.toml",
             "- pyproject.toml\n- *.prefab",
@@ -1298,7 +1298,7 @@ class TestAutomaticDiffAudit(unittest.TestCase):
 
     def test_planned_change_inside_boundary_passes_without_warning(self) -> None:
         self._write("src/app/feature.py", "VALUE = 4\n")
-        report_path = self.task_dir / "EXECUTION_REPORT_A01.md"
+        report_path = self.task_dir / "ExecutionReport-A01.md"
         report_text = report_path.read_text(encoding="utf-8").replace(
             "## 1. Preflight\n",
             "## 1. Preflight\nPlanned Writes:\n- MODIFY `src/app/feature.py`\n",
@@ -1319,7 +1319,7 @@ class TestAutomaticDiffAudit(unittest.TestCase):
         self.assertIn("DELETE src/app/feature.py", report.render())
 
     def test_rename_requires_delete_and_create_boundaries(self) -> None:
-        plan_path = self.task_dir / "PLAN_v01.md"
+        plan_path = self.task_dir / "Plan-v01.md"
         plan = plan_path.read_text(encoding="utf-8").replace(
             "- CREATE `tests/**`",
             "- CREATE `tests/**`\n"
@@ -1327,7 +1327,7 @@ class TestAutomaticDiffAudit(unittest.TestCase):
             "- CREATE `src/app/renamed.py`",
         )
         plan_path.write_text(plan, encoding="utf-8")
-        approval_path = self.task_dir / "APPROVAL_RECORD.md"
+        approval_path = self.task_dir / "ApprovalRecord.md"
         approval = approval_path.read_text(encoding="utf-8").replace(
             "- CREATE tests/**",
             "- CREATE tests/**\n"
@@ -1346,7 +1346,7 @@ class TestAutomaticDiffAudit(unittest.TestCase):
         self.assertIn("src/app/renamed.py", scope.detail)
 
     def test_mismatched_manifest_and_approval_base_fails(self) -> None:
-        manifest_path = self.task_dir / "00_CONTEXT_MANIFEST.md"
+        manifest_path = self.task_dir / "00-ContextManifest.md"
         manifest = manifest_path.read_text(encoding="utf-8").replace(
             self.base_commit, "f" * 40
         )
@@ -1364,6 +1364,25 @@ class TestAutomaticDiffAudit(unittest.TestCase):
 
         self.assertFalse(report.ok)
         self.assertIn("src/app/feature.py", report.render())
+
+    def test_legacy_ai_context_layout_reports_migration_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "legacy"
+            legacy = project / "AI_Context"
+            legacy.mkdir(parents=True)
+            (legacy / "WORKFLOW_PROFILE.toml").write_text(
+                'schema_version = 1\nworkflow_version = "v4.0"\n',
+                encoding="utf-8",
+            )
+            legacy_task = legacy / "TASKS" / TASK_ID
+            legacy_task.mkdir(parents=True)
+            report = vh.validate(legacy_task, "planner")
+            profile_check = next(
+                item for item in report.checks if item.item == "0. Project Profile"
+            )
+            self.assertEqual(profile_check.status, "FAIL")
+            self.assertIn("AI_Context/", profile_check.detail)
+            self.assertIn("AgentContext/", profile_check.detail)
 
 
 if __name__ == "__main__":
