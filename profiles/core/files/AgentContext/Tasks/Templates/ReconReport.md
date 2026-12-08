@@ -2,7 +2,7 @@
 
 > 使用：上下文缺失或超预算时由取材员（只读形态）填写，产出后并入上下文包；不构成执行授权。
 
-Task ID: GD-YYYY-NNNN / 请求人: <CEO 或 Planner> / 调查时间: <YYYY-MM-DD HH:MM 时区>
+Task ID: tsk-NN / 请求人: <CEO 或 Planner> / 调查时间: <YYYY-MM-DD HH:MM 时区>
 调查者: <Secretary 只读取材或独立只读 Agent>
 
 ## 1. Scope

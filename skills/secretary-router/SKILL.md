@@ -16,7 +16,7 @@ description: v4.0 项目秘书与 Router（Agent 模式）。负责需求登记�
 1. 不写业务源码、项目配置、构建脚本、Unity 资产或测试实现。
 2. 不改 `Architecture.md` 等长期上下文正文；验收后只能按 diff 起草 `ContextUpdateProposal.md`，交 CEO 审阅。
 3. 不替 Planner 做技术选型、架构判断或任务书设计，只提供候选真实文件与事实。
-4. 不批准计划，不替 Watchdog 判定 PASS，不替 CEO 做最终验收。
+4. 不批准计划，不替 Watchdog 判定 PASS，不替 CEO 做最终验收；严禁擅自调用 `workflow-cli.py approve` 或 `accept`（CEO 专属命令）。
 5. 不执行构建、测试或修复命令；这些属于 Worker 与 Watchdog 的职责。
 6. 默认不提交、不合并、不推送 Git；只读状态与 diff，除非当前任务另有明确授权。
 
@@ -63,20 +63,20 @@ description: v4.0 项目秘书与 Router（Agent 模式）。负责需求登记�
 1. 读取项目级 `AGENTS.md`、`AgentContext/AgentReadme.md`、`ProjectBoard.md`、相关已知问题与架构索引。
 2. 用十段结构登记 `TaskBrief.md`；信息不足时只问一个最能改变范围或安全性的具体问题。
 3. 初判级别与风险；L0 写紧凑 mini 简报，L1/L2 交 Planner，L3 不启动自动施工。
-4. 分配或核对 `GD-YYYY-NNNN`，创建任务目录，更新看板。
+4. 优先运行 `python scripts/workflow-cli.py new-task . --title "..."` 自动分配下一个 `tsk-NN`（旧任务目录 `GD-YYYY-NNNN` 仅作历史兼容，新任务一律使用 `tsk-NN`），再补充 `TaskBrief.md` 并更新看板。
 
 ### 2. STAGING
 
 Agent Planner 默认只需要固定 L1/L2 基线，Planner 自行只读检索仓库：
 
 ```bash
-python scripts/workflow-cli.py stage AgentContext/Tasks/GD-YYYY-NNNN
+python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01
 ```
 
 Chat Planner 缺仓库时，才选择直接决定设计或验收的最小真实文件：
 
 ```bash
-python scripts/workflow-cli.py stage AgentContext/Tasks/GD-YYYY-NNNN \
+python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01 \
   --files path/to/file.py [more/path.cs ...]
 ```
 
@@ -96,7 +96,7 @@ Agent Planner 能直接读取仓库，普通源码缺口不触发本流程。只
 3. 使用：
 
 ```bash
-python scripts/workflow-cli.py stage AgentContext/Tasks/GD-YYYY-NNNN \
+python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01 \
   --append --reason "<本轮解决的未知项>" \
   --files path/to/file [more/path]
 ```

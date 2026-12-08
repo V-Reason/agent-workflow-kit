@@ -1235,7 +1235,7 @@ class WorkflowReplTests(unittest.TestCase):
                 "--json",
             )
             self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
-            task = project / "AgentContext" / "Tasks" / "GD-2026-0001"
+            task = project / "AgentContext" / "Tasks" / "tsk-01"
             task.mkdir(parents=True)
 
             repl_out = _run(
@@ -1244,7 +1244,7 @@ class WorkflowReplTests(unittest.TestCase):
                     f"/project {project}\n"
                     "/status\n"
                     "/doctor\n"
-                    "/stage AgentContext/Tasks/GD-2026-0001\n"
+                    "/stage AgentContext/Tasks/tsk-01\n"
                     "/validate --list --for planner\n"
                     "/statu\n"
                     "/status --unknown-flag\n"
@@ -1288,11 +1288,53 @@ class WorkflowReplTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             proj = Path(temp)
-            (proj / "AgentContext" / "Tasks" / "GD-2026-0042").mkdir(parents=True)
+            (proj / "AgentContext" / "Tasks" / "tsk-42").mkdir(parents=True)
             task_paths = [
                 text for text, _, _ in completion_candidates("/stage ", base_dir=proj)
             ]
-            self.assertIn("AgentContext/Tasks/GD-2026-0042/", task_paths)
+            self.assertIn("AgentContext/Tasks/tsk-42/", task_paths)
+
+    def test_completion_never_swallows_command_prefix(self) -> None:
+        scripts_dir = str(_ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from workflow_kit.repl import completion_candidates
+
+        with tempfile.TemporaryDirectory() as temp:
+            proj = Path(temp)
+            (proj / "AgentContext" / "Tasks" / "tsk-01").mkdir(parents=True)
+            (proj / "AgentContext" / "Tasks" / "tsk-02").mkdir(parents=True)
+
+            cases = [
+                ("/validate ", "/validate "),
+                ("/stage ", "/stage "),
+                ("/approve ", "/approve "),
+                ("/accept ", "/accept "),
+                ("/validate AgentContext/Ta", "/validate "),
+                ("/validate --for ", "/validate --for "),
+                ("/accept --decision ", "/accept --decision "),
+                ("/create --layers core,", "/create --layers core,"),
+                ("/project ", "/project "),
+                ("/sync --from ", "/sync --from "),
+            ]
+            for text, expected_prefix in cases:
+                cands = completion_candidates(text, base_dir=proj)
+                self.assertTrue(cands, f"expected candidates for {text!r}")
+                trailing_space = text.endswith(" ")
+                cur_token = "" if trailing_space else text.rsplit(" ", 1)[-1]
+                for cand, start, _meta in cands:
+                    self.assertLessEqual(start, 0)
+                    self.assertLessEqual(-start, len(cur_token), f"{text!r} -> {(cand, start)}")
+                    applied = text[: len(text) + start] + cand
+                    self.assertTrue(
+                        applied.startswith(expected_prefix),
+                        f"{text!r} + ({cand!r}, {start}) => {applied!r}",
+                    )
+
+            dec_vals = [
+                text for text, _, _ in completion_candidates("/accept --decision ", base_dir=proj)
+            ]
+            self.assertEqual(dec_vals, ["ACCEPT", "ACCEPT_WITH_FOLLOW_UP", "REJECT"])
 
     def test_sync_upgrades_legacy_v40_scripts_to_workflow_cli(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

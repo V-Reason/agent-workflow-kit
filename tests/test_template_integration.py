@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
-_TASK_ID = "GD-2026-0001"
+_TASK_ID = "tsk-01"
 
 PLAN_HEADINGS = [
     "0. Metadata",
@@ -320,12 +320,12 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(archive.returncode, 0, archive.stdout + archive.stderr)
 
-            l0_task = project / "AgentContext" / "Tasks" / "GD-2026-0009"
+            l0_task = project / "AgentContext" / "Tasks" / "tsk-09"
             profile, profile_hash = _profile_identity(project)
             _write(
                 l0_task / "TaskBrief.md",
                 "# L0\n"
-                f"Task ID: GD-2026-0009 / Task Level: L0 / Workflow Version: v4.0 / "
+                f"Task ID: tsk-09 / Task Level: L0 / Workflow Version: v4.0 / "
                 f"Base Commit: {base_commit}\n"
                 f"Project Profile: {profile}\n"
                 f"Profile Hash: {profile_hash}\n"
@@ -335,9 +335,9 @@ class TemplateIntegrationTests(unittest.TestCase):
             )
             _write(
                 l0_task / "ExecutionReport-A01.md",
-                _execution_report("GD-2026-0009"),
+                _execution_report("tsk-09"),
             )
-            _write(l0_task / "Acceptance.md", _acceptance().replace(_TASK_ID, "GD-2026-0009"))
+            _write(l0_task / "Acceptance.md", _acceptance().replace(_TASK_ID, "tsk-09"))
             l0_archive = _run(
                 [
                     sys.executable,

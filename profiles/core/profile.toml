@@ -1,6 +1,6 @@
 schema_version = 1
 id = "core"
-version = "4.0.0"
+version = "4.1.0"
 display_name = "Core Workflow"
 description = "v4.0 通用工作流、脚本、任务凭证、项目技能与持久化上下文"
 requires = []
@@ -16,8 +16,8 @@ required_paths = [
 ]
 recommended_gates = [
   "python scripts/workflow-cli.py doctor .",
-  "python scripts/workflow-cli.py stage AgentContext/Tasks/GD-YYYY-NNNN",
-  "python scripts/workflow-cli.py validate AgentContext/Tasks/GD-YYYY-NNNN --for planner",
+  "python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01",
+  "python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for planner",
 ]
 
 [detection]

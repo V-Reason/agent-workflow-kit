@@ -1,12 +1,12 @@
-# 00 CONTEXT MANIFEST — GD-YYYY-NNNN
+# 00 CONTEXT MANIFEST — tsk-NN
 
-> 不要手工拼接源码。复制任务目录后运行：
-> `python scripts/workflow-cli.py stage AgentContext/Tasks/GD-YYYY-NNNN --files <paths>`
+> 不要手工拼接源码。创建任务目录后运行：
+> `python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-NN --files <paths>`
 
 - Workflow Version: v4.0
 - Project Profile: <layer_versions>
 - Profile Hash: <sha256:...>
-- Task ID: GD-YYYY-NNNN
+- Task ID: tsk-NN
 - Base Commit: <commit 或可恢复副本时间>
 - Baseline Generated At: <YYYY-MM-DDTHH:MM:SS+08:00>
 - Baseline Generation Mode: baseline

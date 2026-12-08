@@ -4,7 +4,7 @@
 > APPROVED 由用户审阅后亲自修改并写 ApprovalRecord.md。撰写纪律见 skills/task-brief-writer。
 
 ## 0. Metadata
-Task ID: GD-YYYY-NNNN / Plan Version: v01 / Status: DRAFT
+Task ID: tsk-NN / Plan Version: v01 / Status: DRAFT
 Workflow Version: v4.0
 Project Profile: <layer_versions>
 Profile Hash: <sha256:...>
@@ -17,6 +17,8 @@ Watchdog: <独立会话/实例 + 模型 + 档位>
 Context Manifest: 00-ContextManifest.md + Base Commit <哈希或恢复时间>
 Computer-Use Authorization: NONE
 <!-- 如需授权：AUTHORIZED: TARGET=<窗口/应用>; ACTIONS=<动作白名单>; SCOPE=<目录/场景范围> -->
+Core Code Blueprint: NONE
+<!-- 若采用 Core Code Blueprint 模式改为 LOCKED，并在第 5 节末尾添加 ### 5.4 Core Code Blueprint -->
 Execution Attempt Cap: A01-A03
 Created At: <YYYY-MM-DD HH:MM 时区> / Approved By: <留空> / Approved At: <留空>
 
@@ -38,6 +40,18 @@ Created At: <YYYY-MM-DD HH:MM 时区> / Approved By: <留空> / Approved At: <�
 
 ## 5. Proposed Design
 <架构、职责、数据流、接口；备选方案与取舍理由；公共接口变更必须在此披露>
+
+<!-- 可选：当 Metadata 声明 Core Code Blueprint: LOCKED 时，在此添加：
+### 5.4 Core Code Blueprint
+| Unit | Target Path | Locked Elements |
+| --- | --- | --- |
+| BP-01 | <写入边界内路径> | <核心契约 / 端口 / 算法内核要点> |
+
+#### BP-01 <写入边界内路径>
+```python
+# 锁定核心基准代码
+```
+-->
 
 ## 6. File Scope
 ### Write Boundaries

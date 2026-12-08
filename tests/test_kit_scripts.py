@@ -15,7 +15,7 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
 _CLI = _ROOT / "scripts" / "workflow-cli.py"
-_TASK_ID = "GD-2026-0001"
+_TASK_ID = "tsk-01"
 
 
 class StageContextTestBase(unittest.TestCase):
@@ -67,12 +67,12 @@ class StageContextTestBase(unittest.TestCase):
             "\n".join(
                 [
                     "schema_version = 1",
-                    'kit_version = "4.0.0"',
+                    'kit_version = "4.1.0"',
                     'workflow_version = "v4.0"',
                     'project_name = "Test Project"',
                     'profile_hash = "sha256:' + ("a" * 64) + '"',
                     'layers = ["core", "generic"]',
-                    'layer_versions = ["core@4.0.0", "generic@4.0.0"]',
+                    'layer_versions = ["core@4.1.0", "generic@4.1.0"]',
                     "",
                 ]
             ),
@@ -119,12 +119,12 @@ class StageContextTests(StageContextTestBase):
             "\n".join(
                 [
                     "schema_version = 1",
-                    'kit_version = "4.0.0"',
+                    'kit_version = "4.1.0"',
                     'workflow_version = "v4.0"',
                     'project_name = "Profile Project"',
                     'profile_hash = "sha256:' + ("a" * 64) + '"',
                     'layers = ["core", "generic"]',
-                    'layer_versions = ["core@4.0.0", "generic@4.0.0"]',
+                    'layer_versions = ["core@4.1.0", "generic@4.1.0"]',
                     "",
                 ]
             ),
@@ -133,7 +133,7 @@ class StageContextTests(StageContextTestBase):
         result = self.run_stage()
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = (self.task_dir / "00-ContextManifest.md").read_text(encoding="utf-8")
-        self.assertIn("- Project Profile: core@4.0.0 + generic@4.0.0", manifest)
+        self.assertIn("- Project Profile: core@4.1.0 + generic@4.1.0", manifest)
         self.assertIn(
             "- Profile Hash: sha256:" + ("a" * 64),
             manifest,

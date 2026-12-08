@@ -1,8 +1,8 @@
 # APPROVAL RECORD — 批准记录模板（第 10.3 节）
 
-> 使用：用户审阅任务书后填写；把 Plan-vNN.md 的 Status 改为 APPROVED 属于用户的动作，Worker 不得代写。
+> 使用：CEO 审阅任务书后推荐运行 `python scripts/workflow-cli.py approve AgentContext/Tasks/tsk-NN` 自动生成，或手工填写；把 Plan-vNN.md 的 Status 改为 APPROVED 属于 CEO 动作，Worker 不得代写。
 
-Task ID / Approved Plan: GD-YYYY-NNNN / vNN
+Task ID / Approved Plan: tsk-NN / vNN
 Workflow Version: v4.0
 Decision: APPROVED
 Approved Write Boundaries:

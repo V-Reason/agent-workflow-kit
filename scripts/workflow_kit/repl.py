@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
+from . import KIT_VERSION
 from .commands import COMMANDS, COMMAND_MAP, render_help
 from .lockfile import PROFILE_PATH
 from .ui import SYMBOLS, Palette, strip_ansi
@@ -106,7 +107,35 @@ _COMMAND_FLAGS: dict[str, tuple[tuple[str, str], ...]] = {
         ("--list", "列出必查件"),
         ("--json", "输出 JSON"),
     ),
+    "new-task": (
+        ("--title", "任务标题/目标摘要"),
+        ("--l0", "创建 L0 mini 简报"),
+        ("--json", "输出 JSON"),
+    ),
+    "approve": (
+        ("--plan", "指定 Plan 版本（必须最新）"),
+        ("--conditions", "附加审批约束"),
+        ("--approver", "指定批准人"),
+        ("--force", "覆盖已有 ApprovalRecord"),
+        ("--yes", "跳过交互确认"),
+        ("--json", "输出 JSON"),
+    ),
+    "accept": (
+        ("--decision", "ACCEPT|ACCEPT_WITH_FOLLOW_UP|REJECT"),
+        ("--note", "验收备注或后续动作"),
+        ("--ac", "覆盖 CEO 执行项结果"),
+        ("--l0", "L0 快速通道"),
+        ("--force", "覆盖已有决定"),
+        ("--yes", "跳过交互确认"),
+        ("--json", "输出 JSON"),
+    ),
 }
+
+_ACCEPT_DECISIONS: tuple[tuple[str, str], ...] = (
+    ("ACCEPT", "验收通过"),
+    ("ACCEPT_WITH_FOLLOW_UP", "附后续任务通过"),
+    ("REJECT", "驳回重做"),
+)
 
 _VALIDATE_MODES: tuple[tuple[str, str], ...] = (
     ("planner", "规划阶段检查"),
@@ -157,7 +186,12 @@ def _path_candidates(
     dirs_only: bool = False,
 ) -> list[tuple[str, int, str]]:
     """Suggest local files or directories relative to base_dir."""
-    normalized = partial.replace("\\", "/")
+    quote = ""
+    raw_partial = partial
+    if raw_partial.startswith(('"', "'")):
+        quote = raw_partial[0]
+        raw_partial = raw_partial[1:]
+    normalized = raw_partial.replace("\\", "/")
     if "/" in normalized:
         parent_str, prefix = normalized.rsplit("/", 1)
         search_dir = (base_dir / parent_str) if parent_str else base_dir
@@ -182,7 +216,7 @@ def _path_candidates(
         if not entry.name.lower().startswith(prefix.lower()):
             continue
         suffix = "/" if entry.is_dir() else ""
-        candidate = f"{head_prefix}{entry.name}{suffix}"
+        candidate = f"{quote}{head_prefix}{entry.name}{suffix}"
         meta = "目录" if entry.is_dir() else "文件"
         results.append((candidate, start, meta))
         if len(results) >= 12:
@@ -241,6 +275,13 @@ def completion_candidates(
             if mode.startswith(current.lower())
         ]
 
+    if prev == "--decision" and cmd_name == "accept":
+        return [
+            (decision, start, desc)
+            for decision, desc in _ACCEPT_DECISIONS
+            if decision.lower().startswith(current.lower())
+        ]
+
     if prev in {"--layers", "--add-layers"} and cmd_name in {"create", "attach", "reinstall"}:
         if "," in current:
             head, tail = current.rsplit(",", 1)
@@ -273,10 +314,16 @@ def completion_candidates(
             if flag.startswith(current.lower())
         ]
 
-    if cmd_name in {"stage", "validate"}:
+    if cmd_name in {"stage", "validate", "approve", "accept"}:
         tasks_dir = working_dir / "AgentContext" / "Tasks"
         if not current and tasks_dir.is_dir():
-            task_matches = _path_candidates("AgentContext/Tasks/", working_dir, dirs_only=True)
+            # Empty current token: pure insertion (start_position=0) so command prefix stays intact.
+            task_matches = [
+                (cand, 0, meta)
+                for cand, _start, meta in _path_candidates(
+                    "AgentContext/Tasks/", working_dir, dirs_only=True
+                )
+            ]
             if task_matches:
                 return task_matches
         return _path_candidates(current, working_dir, dirs_only=(prev not in {"--files", "--from-list"}))
@@ -294,6 +341,7 @@ def completion_candidates(
         "remove",
         "status",
         "doctor",
+        "new-task",
     }:
         return _path_candidates(current, working_dir, dirs_only=True)
 
@@ -398,7 +446,7 @@ class WorkflowRepl:
 
     def _print_banner(self) -> None:
         target = str(self.project) if self.project is not None else str(Path.cwd().resolve())
-        print(self.palette.bold(f"workflow-cli v4.0") + " " + self.palette.meta(target))
+        print(self.palette.bold(f"workflow-cli {KIT_VERSION}") + " " + self.palette.meta(target))
         print(self.palette.muted("[/] 命令  [Tab] 补全  [/help] 帮助  [/quit] 退出"))
 
     def run(self) -> int:
@@ -420,12 +468,21 @@ class WorkflowRepl:
         return 0
 
     def _resolve_task_or_project_args(self, cmd_name: str, args: list[str]) -> list[str]:
-        if cmd_name in {"status", "doctor", "sync", "attach", "reinstall", "backup", "remove"}:
+        if cmd_name in {
+            "status",
+            "doctor",
+            "sync",
+            "attach",
+            "reinstall",
+            "backup",
+            "remove",
+            "new-task",
+        }:
             has_positional = any(not token.startswith("-") for token in args)
             if not has_positional and self.project is not None:
                 return [str(self.project), *args]
             return args
-        if cmd_name in {"stage", "validate"} and self.project is not None:
+        if cmd_name in {"stage", "validate", "approve", "accept"} and self.project is not None:
             resolved: list[str] = []
             replaced = False
             for token in args:
@@ -516,6 +573,7 @@ class WorkflowRepl:
             "backup",
             "status",
             "doctor",
+            "new-task",
         }:
             first_pos = next((t for t in resolved_args if not t.startswith("-")), None)
             if first_pos is not None:

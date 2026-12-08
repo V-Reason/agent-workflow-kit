@@ -1,6 +1,6 @@
-# Agent Workflow Kit v4.0
+# Agent Workflow Kit v4.1
 
-面向小型研发团队的本地 AI 协作工作流：CEO 掌管需求、批准与最终验收；Secretary、Planner、Worker、Watchdog 四个角色权责正交。v4.0 的重点是**一键创建/装配**与**声明式 Project Profile**。
+面向小型研发团队的本地 AI 协作工作流：CEO 掌管需求、批准与最终验收；Secretary、Planner、Worker、Watchdog 四个角色权责正交。v4.x 的重点是**一键创建/装配**、**声明式 Project Profile** 与 **CLI 签批门禁**。
 
 ## 一键开始
 
@@ -93,14 +93,17 @@ python scripts/workflow-cli.py profile validate ./profiles/team-stack
 ## 任务工作流
 
 ```bash
-python scripts/workflow-cli.py stage AgentContext/Tasks/GD-2026-0001 --files src/app/example.py
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for planner
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for worker
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for watchdog
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for archive
+python scripts/workflow-cli.py new-task . --title "实现核心模块"
+python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01 --files src/app/example.py
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for planner
+python scripts/workflow-cli.py approve AgentContext/Tasks/tsk-01
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for worker
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for watchdog
+python scripts/workflow-cli.py accept AgentContext/Tasks/tsk-01 --decision ACCEPT --note "验收通过"
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for archive
 ```
 
-v4.0 任务必须记录 Project Profile layer 版本和 Profile Hash；Watchdog/archive 会把任务哈希与项目锁文件比对。v3.1 任务不自动迁移，见 [docs/MigrationV3.1ToV4.0.md](docs/MigrationV3.1ToV4.0.md)。
+任务凭证遵循 `Workflow Version: v4.0`，并记录 Project Profile layer 版本与 Profile Hash；Watchdog/archive 会把任务哈希与项目锁文件比对。旧 `GD-YYYY-NNNN` 目录保持兼容（校验时提示 WARN）；v3.1 迁移见 [docs/MigrationV3.1ToV4.0.md](docs/MigrationV3.1ToV4.0.md)，v4.0 到 v4.1 迁移见 [docs/MigrationV4.0ToV4.1.md](docs/MigrationV4.0ToV4.1.md)。
 
 ## 目录
 

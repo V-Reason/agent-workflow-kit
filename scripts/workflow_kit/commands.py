@@ -28,8 +28,11 @@ COMMANDS: tuple[Command, ...] = (
     Command("remove", "移除项目中的工作流文件", (), "[dir]"),
     Command("profile", "管理声明式 profile", (), "<list|validate|init>"),
     Command("wizard", "极简引导装配"),
+    Command("new-task", "新建 tsk-NN 任务目录并生成简报", (), "[dir]"),
     Command("stage", "生成 FeedDrop 与补料轮", (), "<task_dir>"),
     Command("validate", "校验交接包与 Diff 边界", (), "[task_dir]"),
+    Command("approve", "CEO 审批最新 Plan 并生成 ApprovalRecord", (), "<task_dir>"),
+    Command("accept", "CEO 终审签收并标记人工 AC", (), "<task_dir>"),
     Command("status", "查看托管状态", (), "[dir]"),
     Command("doctor", "离线完整性自检", (), "[dir]"),
     Command("clear", "清屏", ("cls",)),
@@ -44,7 +47,7 @@ for _command in COMMANDS:
 
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("装配与同步", ("create", "attach", "sync", "reinstall", "backup", "remove", "profile", "wizard")),
-    ("任务与门禁", ("stage", "validate")),
+    ("任务与门禁", ("new-task", "stage", "validate", "approve", "accept")),
     ("状态与会话", ("project", "status", "doctor", "help", "clear", "quit")),
 )
 

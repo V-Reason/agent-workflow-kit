@@ -86,7 +86,7 @@
 彻底用“真实源文件拷贝”取代“在 Markdown 里粘贴代码”，实现一份准备、通吃 Chat 与 Agent 两种大脑：
 
 1. **目录结构与层级扁平化命名（已拍板方案 A）**：
-   每个任务目录下生成独立的暂存区 `AgentContext/Tasks/GD-YYYY-NNNN/FeedDrop/`，并由确定性脚本 `stage` 清空重建：
+   每个任务目录下生成独立的暂存区 `AgentContext/Tasks/tsk-NN/FeedDrop/`（4.1 起默认 `tsk-NN`，兼容旧 `GD-YYYY-NNNN`），并由确定性脚本 `stage` 清空重建：
    * `L1-ProjectOverview.md`、`L1-CodingStandards.md`、`L1-BuildAndTest.md`（固定前缀，字典序最前，保障长稳内容持续命中 4,096 tokens 隐式缓存）；
    * `L2-Architecture.md`、`L2-ModuleMap.md`（模块导航与依赖约束）；
    * `L3-<斜杠转连字符的原路径>`（例如 `L3-Assets-Scripts-Core-GameClock.cs` 或 `L3-src-app-domain-models.py`）；
@@ -245,3 +245,14 @@ agent-workflow-kit/
 10. **安全合并类别**：`KIT_OWNED`、`MANAGED_BLOCK`、`SEEDED`、`MERGED_CONFIG` 分别定义更新与冲突语义；用户业务文件和已有上下文不静默覆盖。
 11. **任务与装配绑定**：`TaskBrief.md`、`Plan-vNN.md`、`00-ContextManifest.md` 和 L0 mini 必须记录 Project Profile 与 Profile Hash；校验器与项目 lock 比对。
 12. **Unity 边界不变**：新 Unity 工程由 Unity Hub 创建；装配器仅处理有效空工程。现有 Unity 默认只安装工作流与静态审计，不注入示例 gameplay 代码。
+
+---
+
+## 8. v4.1 增量改进（2026-12-08）
+
+保持 `Workflow Version: v4.0` 契约向后兼容，套件与内置 layer 升至 `4.1.0`：
+
+1. **Core Code Blueprint 可选模式**：Planner 可在 Plan 第 5.4 节锁定核心骨架、领域契约与关键算法代码（`Core Code Blueprint: LOCKED`），Worker 保真落盘（仅允许类型注解/格式/导入/外围适配），Watchdog 逐单元核验。
+2. **CEO 命令行签批**：新增 `approve` 与 `accept` 子命令，取代容易出错的手工编辑，写入后自动触发 `validate` 并在失败时原子回滚。
+3. **简洁 Task ID 与自动建单**：任务目录默认改为 `tsk-NN`（时间戳收拢进文档元数据，旧 `GD-YYYY-NNNN` 保持兼容并给 WARN）；新增 `new-task` 子命令自动分配编号并预填简报。
+4. **REPL 补全修复**：修复 `/validate`、`/stage` 等命令在当前词为空时替换整行的问题。

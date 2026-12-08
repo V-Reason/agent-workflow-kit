@@ -2,7 +2,7 @@
 
 > 使用：Worker 每次尝试一份，改名 ExecutionReport-A01.md / A02 / A03；结论用语严格枚举。
 
-Task ID: GD-YYYY-NNNN / Plan Version: vNN / Attempt: A01
+Task ID: tsk-NN / Plan Version: vNN / Attempt: A01
 Workflow Version: v4.0
 Worker（模型与模式）: <模型 + agent/对话> / 思考档位: <low/medium/high/xhigh/不适用>
 执行时间: <YYYY-MM-DD HH:MM 时区> / 项目与引擎版本: <...> / 分支与 Base Commit: <...>
@@ -71,3 +71,10 @@ Result: NOT APPLICABLE
 ## 11. Conclusion
 Conclusion: PASS / PASS WITH WARNINGS / FAIL / BLOCKED / NOT RUN
 所需决策：<用户需要决定的事项；无则写 none>
+
+<!-- 可选：当 Plan 声明 Core Code Blueprint: LOCKED 时，增加以下章节：
+## Blueprint Fidelity
+| Unit | Target Path | Fidelity | Notes |
+| --- | --- | --- | --- |
+| BP-01 | <路径> | VERBATIM / COSMETIC | <原样落盘或仅类型注解/格式/导入/外围适配说明> |
+-->

@@ -116,10 +116,10 @@ INTAKE -> EXECUTING -> CEO_ACCEPTANCE -> ARCHIVED
 
 ## 5. FeedDrop 与上下文工程
 
-每个任务使用：
+每个任务使用（`tsk-NN` 格式，兼容旧 `GD-YYYY-NNNN`）：
 
 ```text
-AgentContext/Tasks/GD-YYYY-NNNN/
+AgentContext/Tasks/tsk-NN/
   00-ContextManifest.md
   FeedDrop/               # Git 忽略
   NeedFiles/RoundNN/      # Git 忽略，append-only 增量补料
@@ -319,7 +319,13 @@ python scripts/workflow-cli.py reinstall <path> [--layers ...] [--backup] [--wit
 python scripts/workflow-cli.py backup <path> [--to <zip_or_dir>] [--dry-run]
 python scripts/workflow-cli.py remove <path> [--keep-context] [--backup] [--dry-run] [--yes]
 python scripts/workflow-cli.py profile list|validate|init
+python scripts/workflow-cli.py new-task [path] [--title "..."] [--l0] [--json]
+python scripts/workflow-cli.py approve <task_dir> [--plan vNN] [--conditions "..."] [--approver "..."] [--yes]
+python scripts/workflow-cli.py accept <task_dir> --decision ACCEPT|ACCEPT_WITH_FOLLOW_UP|REJECT [--note "..."] [--ac AC-02=PASS] [--yes]
 ```
+
+> `approve` 与 `accept` 为 CEO 专属签批命令；非交互环境须显式传入 `--yes`。Worker、Watchdog、Secretary 与 Planner 严禁调用。
+> `Plan-vNN.md` 可选在 Metadata 声明 `Core Code Blueprint: LOCKED`，锁定核心代码蓝图交由 Worker 保真落盘并由 Watchdog 核验。
 
 ### stage 子命令
 

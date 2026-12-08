@@ -20,12 +20,13 @@ from pathlib import Path
 
 try:
     from .lockfile import legacy_context_error
+    from .task_id import TASK_ID_HINT, classify_task_id, legacy_warning
 except ImportError:  # pragma: no cover - direct script execution fallback
     if str(Path(__file__).resolve().parents[1]) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from workflow_kit.lockfile import legacy_context_error
+    from workflow_kit.task_id import TASK_ID_HINT, classify_task_id, legacy_warning
 
-TASK_DIR_PATTERN = re.compile(r"^GD-\d{4}-\d{4}$")
 ROUND_DIR_PATTERN = re.compile(r"^Round(\d{2})$")
 WORKFLOW_VERSION = "v4.0"
 MANIFEST_ENTRY_RE = re.compile(
@@ -140,8 +141,10 @@ def _validate_task_dir(task_dir: Path, root: Path) -> Path:
         relative = resolved.relative_to(tasks_root)
     except ValueError as exc:
         raise StageError(f"任务目录必须位于 {root / 'AgentContext' / 'Tasks'} 内") from exc
-    if len(relative.parts) != 1 or not TASK_DIR_PATTERN.fullmatch(resolved.name):
-        raise StageError("任务目录必须直接位于 AgentContext/Tasks/ 下，并命名为 GD-YYYY-NNNN")
+    if len(relative.parts) != 1 or classify_task_id(resolved.name) is None:
+        raise StageError(
+            f"任务目录必须直接位于 AgentContext/Tasks/ 下，并命名为 {TASK_ID_HINT}（兼容旧格式 GD-YYYY-NNNN）"
+        )
     return resolved
 
 
@@ -762,6 +765,8 @@ def _stage_round(
     created_at = _now()
     source_commit = _git_head(root)
     warnings: list[str] = []
+    if classify_task_id(task_dir.name) == "legacy":
+        warnings.append(legacy_warning(task_dir.name))
     staged_files: list[StagedFile] = []
     temporary_round = Path(tempfile.mkdtemp(prefix=f".Round{round_number:02d}_", dir=need_files))
     manifest_written = False
@@ -914,6 +919,8 @@ def stage(
         selected.extend(_read_source_list(from_list))
 
     warnings: list[str] = []
+    if classify_task_id(task_dir.name) == "legacy":
+        warnings.append(legacy_warning(task_dir.name))
     generated_at = _now()
     base_commit, base_warnings = _base_commit(root, generated_at)
     warnings.extend(base_warnings)
@@ -1061,7 +1068,7 @@ def _non_negative_int(value: str) -> int:
 
 def add_stage_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Register stage subcommand arguments onto parser."""
-    parser.add_argument("task_dir", help="任务目录，如 AgentContext/Tasks/GD-2026-0001")
+    parser.add_argument("task_dir", help="任务目录，如 AgentContext/Tasks/tsk-01")
     parser.add_argument("--files", nargs="+", default=[], help="加入 L3 的源文件")
     parser.add_argument("--from-list", help="源文件清单文本")
     parser.add_argument(

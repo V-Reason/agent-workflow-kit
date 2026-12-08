@@ -27,8 +27,15 @@ from .lockfile import PROFILE_PATH, legacy_context_error, read_lock, read_profil
 from .merge import git_worktree_dirty, has_git_lfs
 from .profile import discover_profiles, expand_layers, load_profile
 from .repl import BUILTIN_LAYERS, WorkflowRepl
+from .signoff import (
+    add_accept_arguments,
+    add_approve_arguments,
+    run_accept_args,
+    run_approve_args,
+)
 from .stage_context import add_stage_arguments, run_stage_args
 from .status import doctor_project, project_status
+from .task_new import add_new_task_arguments, run_new_task_args
 from .ui import Palette, resolve_enabled
 from .validate_handover import add_validate_arguments, run_validate_args
 
@@ -1271,11 +1278,20 @@ def _build_parser() -> argparse.ArgumentParser:
     profile_init.add_argument("--id", required=True)
     profile_init.add_argument("--json", action="store_true")
 
+    new_task_parser = subparsers.add_parser("new-task", help="新建 tsk-NN 任务目录并生成简报")
+    add_new_task_arguments(new_task_parser)
+
     stage_parser = subparsers.add_parser("stage", help="生成 FeedDrop 与补料轮")
     add_stage_arguments(stage_parser)
 
     validate_parser = subparsers.add_parser("validate", help="校验交接包与 Diff 边界")
     add_validate_arguments(validate_parser)
+
+    approve_parser = subparsers.add_parser("approve", help="CEO 审批最新 Plan 并生成 ApprovalRecord")
+    add_approve_arguments(approve_parser)
+
+    accept_parser = subparsers.add_parser("accept", help="CEO 终审签收并标记人工 AC")
+    add_accept_arguments(accept_parser)
     return parser
 
 
@@ -1336,10 +1352,16 @@ def dispatch_args(
             return _remove_command(args, pal)
         if args.command == "profile":
             return _profile_command(args, pal)
+        if args.command == "new-task":
+            return run_new_task_args(args)
         if args.command == "stage":
             return run_stage_args(args)
         if args.command == "validate":
             return run_validate_args(args, error_fn=parser.error)
+        if args.command == "approve":
+            return run_approve_args(args)
+        if args.command == "accept":
+            return run_accept_args(args)
     except DoctorError as exc:
         return _emit_error(exc, argv, pal)
     except WorkflowError as exc:

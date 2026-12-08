@@ -1,11 +1,12 @@
 # TASK BRIEF — 用户任务简报模板（附录 C）
 
-> 使用：复制本文件到 `AgentContext/Tasks/GD-YYYY-NNNN/TaskBrief.md`，逐段填写；<> 为占位。
+> 使用：可运行 `python scripts/workflow-cli.py new-task .` 自动创建，或复制本文件到 `AgentContext/Tasks/tsk-NN/TaskBrief.md` 逐段填写；<> 为占位。
 
-Task ID: GD-YYYY-NNNN
+Task ID: tsk-NN
 Workflow Version: v4.0
 Project Profile: <从 AgentContext/WorkflowLock.toml 的 layer_versions 复制>
 Profile Hash: <从 AgentContext/WorkflowLock.toml 复制 sha256:...>
+Created At: <YYYY-MM-DDTHH:MM:SS+08:00>
 Project / Engine / Tool Version: <项目名 / 真实工程或工具版本>
 
 Task Level: L0-L3（初判）    Risk Level: R0-R3（初判）

@@ -22,7 +22,7 @@ description: v4.0 架构大脑 Planner。消费 FeedDrop/NeedFiles 与 Manifest�
 ## 二、绝对边界
 
 1. 不写业务代码、配置、资产、测试实现或长期上下文正文。
-2. 不批准自己的计划，不替 CEO 改 `Status: APPROVED`。
+2. 不批准自己的计划，不替 CEO 改 `Status: APPROVED`，严禁调用 `workflow-cli.py approve` 或 `accept`（CEO 专属命令）。
 3. 不把推断写成 VERIFIED；每项事实标 VERIFIED / OBSERVED / INFERRED / UNKNOWN / STALE。
 4. 不擅自扩大任务范围，不新增依赖，不把“顺手修复”伪装成接线。
 5. 不以模型口头判断替代测试、编译和真实运行证据。
@@ -104,6 +104,15 @@ L2 建议 `xhigh`；R2+ 加独立审查与分阶段门禁。模型与价格只�
 
 草案状态只能是 `DRAFT` 或 `NEED_INVESTIGATION`。CEO 批准后才允许更新为 `APPROVED` 并形成 `ApprovalRecord.md`。
 
+### Core Code Blueprint 可选模式
+
+当任务需要高档位 Planner 锁定关键接口或数学内核、再交由轻量级 Worker 落盘适配时，可在 Plan 中启用 `Core Code Blueprint` 模式：
+
+1. 在 `## 0. Metadata` 声明 `Core Code Blueprint: LOCKED`（不启用时保持 `NONE`）。
+2. 在第 5 节末尾增加 `### 5.4 Core Code Blueprint`，先用 `Unit / Target Path / Locked Elements` 表登记 `BP-01..BP-NN`，再为每个单元写 `#### BP-01 <Target Path>` 与锁定代码块。
+3. 适用对象：核心框架骨架、领域数据契约、抽象端口、关键算法内核（如数学推导/状态机核）。
+4. 边界不松动：锁定代码**只能写入 Plan 正文**，Planner 仍绝不直接写仓库业务文件；且每个 `Target Path` 必须落在 Write Boundaries 内且不命中 Forbidden。
+
 ## 七、交接编排
 
 1. Planner 草案发 CEO 审阅。
@@ -112,7 +121,7 @@ L2 建议 `xhigh`；R2+ 加独立审查与分阶段门禁。模型与价格只�
 4. 由 CEO/Secretary 运行：
 
 ```bash
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-YYYY-NNNN --for worker
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for worker
 ```
 
 5. 只把批准 PLAN、批准记录、Manifest 与项目根交 Worker。

@@ -2,7 +2,7 @@
 
 > 使用：验收通过后 24 小时内由 Secretary 依据已接受 diff 起草；CEO 审阅合入；推断不得写成事实。
 
-Task ID: GD-YYYY-NNNN / Source Plan Version: vNN / Source Execution Report: ExecutionReport-A0x.md
+Task ID: tsk-NN / Source Plan Version: vNN / Source Execution Report: ExecutionReport-A0x.md
 Status: PROPOSED
 
 ## 1. Facts Newly Verified

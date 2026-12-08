@@ -32,7 +32,7 @@ description: v4.0 工程任务书撰写插件。供 Planner 产出 0.Metadata + 
 # AI ENGINEERING TASK SPECIFICATION
 
 ## 0. Metadata
-- Task ID: GD-YYYY-NNNN
+- Task ID: tsk-NN
 - Plan Version: v01
 - Status: DRAFT
 - Task Level: L0–L3 / Risk Level: R0–R3
@@ -47,6 +47,7 @@ description: v4.0 工程任务书撰写插件。供 Planner 产出 0.Metadata + 
 - Profile Hash: 从 AgentContext/WorkflowLock.toml 原样复制
 - Computer-Use Authorization: NONE 或
   `AUTHORIZED: TARGET=<窗口/应用>; ACTIONS=<动作白名单>; SCOPE=<目录/场景范围>`
+- Core Code Blueprint: NONE（若锁定核心基准代码则写 LOCKED）
 - Execution Attempt Cap: A01–A03
 - Created At:
 
@@ -89,6 +90,12 @@ description: v4.0 工程任务书撰写插件。供 Planner 产出 0.Metadata + 
 ### 5 Proposed Design
 
 给职责、数据流、接口、失败行为与最小替代方案；不要写伪代码式“以后补”。
+
+若 Metadata 声明 `Core Code Blueprint: LOCKED`，必须在本节末尾补充 `### 5.4 Core Code Blueprint`：
+
+1. 单元索引表：`\| Unit \| Target Path \| Locked Elements \|`（ID 固定 `BP-01`、`BP-02`…）。
+2. 每个单元对应 `#### BP-01 <Target Path>` 与一个非空 fenced 代码块（锁定契约/端口/算法内核）。
+3. 每个 `Target Path` 必须在 `6. File Scope` 的 Write Boundaries 内且不命中 Forbidden。
 
 ### 6 File Scope
 
@@ -159,8 +166,8 @@ Secretary 运行 `--append --reason ... --files ...`，自动创建下一个 `Ne
 L0 不使用 14 章，但保留紧凑 mini 结构：
 
 ```markdown
-Task ID: GD-YYYY-NNNN / Task Level: L0 / Workflow Version: v4.0 / Base Commit: <commit>
-Project Profile: core@4.0.0 + generic@4.0.0
+Task ID: tsk-09 / Task Level: L0 / Workflow Version: v4.0 / Base Commit: <commit>
+Project Profile: core@4.1.0 + generic@4.1.0
 Profile Hash: sha256:<64 hex>
 目标与验收: <Class> / <Executor> / <Primary Evidence> / 一个可观察结果
 文件边界: MODIFY `<目录/模式>`; FORBIDDEN `<高危路径>`; Computer-Use Authorization: NONE

@@ -1,6 +1,6 @@
 schema_version = 1
 id = "unity2d"
-version = "4.0.0"
+version = "4.1.0"
 display_name = "Unity 2D Workflow"
 description = "现有 Unity 项目的规则、静态审计、上下文与受保护包配置"
 requires = ["generic"]

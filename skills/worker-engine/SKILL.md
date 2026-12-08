@@ -16,7 +16,7 @@ description: v4.0 隔离施工员 Worker（Agent 模式）。在 CEO 批准的 W
 只有在下列事实全部确认后才能写入：
 
 1. `Plan-vNN.md` 的 `Status: APPROVED`。
-2. `ApprovalRecord.md` 的 Decision 为 `APPROVED` 或 `APPROVED WITH CONDITIONS`。
+2. `ApprovalRecord.md` 的 Decision 为 `APPROVED` 或 `APPROVED WITH CONDITIONS`。严禁 Worker 自行调用 `workflow-cli.py approve` 或 `accept`（CEO 专属命令）。
 3. Task ID 与 PLAN 版本跨文件一致。
 4. 项目根、基线 commit / 可恢复时间、批准边界与禁止区有效。
 5. 工作区没有无法隔离的用户未提交修改。
@@ -57,7 +57,7 @@ description: v4.0 隔离施工员 Worker（Agent 模式）。在 CEO 批准的 W
 
 ### 标准 L1/L2
 
-1. 在 `ai/GD-YYYY-NNNN` 独立分支施工；分支名不明确时报告，不自行改名。
+1. 在 `ai/tsk-NN` 独立分支施工；分支名不明确时报告，不自行改名。
 2. 先做最小、可回滚的修改；每批检查 diff。
 3. 不顺手重构、不格式化无关代码、不删除“看似无用”的资产或代码。
 4. 不覆盖用户未提交修改；无法隔离则停止。
@@ -69,9 +69,9 @@ description: v4.0 隔离施工员 Worker（Agent 模式）。在 CEO 批准的 W
 L0 可用紧凑 mini 简报：
 
 ```markdown
-Task ID: GD-YYYY-NNNN（L0 快速通道）
+Task ID: tsk-09（L0 快速通道）
 Task Level: L0 / Workflow Version: v4.0 / Base Commit: <commit>
-Project Profile: core@4.0.0 + generic@4.0.0
+Project Profile: core@4.1.0 + generic@4.1.0
 Profile Hash: sha256:<64 hex>
 目标与验收: <WORKER_AUTOMATABLE / UNITY_GUI_REQUIRED / CEO_MANUAL_ACCEPTANCE> / <Executor> / <Evidence Type> / 可观察结果
 文件边界: MODIFY `<目录/模式>`; FORBIDDEN `<高危路径>`; Computer-Use Authorization: NONE
@@ -117,6 +117,15 @@ Profile Hash: sha256:<64 hex>
   `AUTHORIZED: TARGET=...; ACTIONS=...; SCOPE=...` 时，才能操作专用 UI；不得探索授权范围外的桌面。
 - 执行报告必须记录 `Computer-Use Used`、授权、必要性、范围和结果。任务中途发现需要新授权时立即 BLOCKED，请 CEO 决定。
 - 可机器验证项必须以命令、退出码、测试、Diff、Manifest、哈希、日志或运行时文本为主证据；截图仅作视觉补充。
+
+## 六B、Core Code Blueprint 保真纪律
+
+当 Plan 的 Metadata 声明 `Core Code Blueprint: LOCKED` 时，必须按以下纪律落盘第 5.4 节锁定的核心基准代码：
+
+- `VERBATIM`：优先原样落盘核心骨架、领域数据契约、抽象端口与关键算法方程。
+- `COSMETIC`：仅允许修缮类型注解、代码格式、导入路径整理与外围适配器接线，并在 Notes 中逐项说明。
+- **严禁擅自篡改**核心领域契约、端口签名或算法方程。若发现蓝图与工程事实冲突或算法存在缺陷，立即停在只读状态并升级给 Planner 升版重审（不得自行绕过）。
+- 执行报告必须新增 `## Blueprint Fidelity` 章节，列出 `| Unit | Target Path | Fidelity | Notes |` 表（Fidelity 仅允许 `VERBATIM` / `COSMETIC`）。
 
 ## 七、执行报告
 

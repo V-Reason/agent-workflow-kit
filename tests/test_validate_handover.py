@@ -17,7 +17,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 from workflow_kit import validate_handover as vh  # noqa: E402
 
-TASK_ID = "GD-2026-0001"
+TASK_ID = "tsk-01"
 COMMIT_HASH = "b64326037c36ff8dce842d0496d4c0894532ae7c"
 SHA_A = "a" * 64
 PROFILE_HASH = "sha256:" + ("b" * 64)
@@ -39,7 +39,7 @@ def make_plan(status: str = "APPROVED", version: str = "01", level: str = "L1") 
 Task ID: {TASK_ID}
 Plan Version: v{version}
 Workflow Version: v4.0
-Project Profile: core@4.0.0 + generic@4.0.0
+Project Profile: core@4.1.0 + generic@4.1.0
 Profile Hash: {PROFILE_HASH}
 Status: {status}
 Task Level: {level} / Risk Level: R1
@@ -109,9 +109,9 @@ PENDING。
 def make_l0_brief() -> str:
     return (
         "# L0 任务\n"
-        "Task ID: GD-2026-0001 / Task Level: L0 / Workflow Version: v4.0 / "
+        "Task ID: tsk-01 / Task Level: L0 / Workflow Version: v4.0 / "
         f"Base Commit: {COMMIT_HASH}\n"
-        "Project Profile: core@4.0.0 + generic@4.0.0\n"
+        "Project Profile: core@4.1.0 + generic@4.1.0\n"
         f"Profile Hash: {PROFILE_HASH}\n"
         "目标与验收: WORKER_AUTOMATABLE / WORKER / TEST_RESULT / pytest exit 0\n"
         "文件边界: MODIFY `src/app/**`; FORBIDDEN `pyproject.toml`; "
@@ -124,7 +124,7 @@ def make_brief() -> str:
         [
             "# TASK BRIEF",
             "Workflow Version: v4.0",
-            "Project Profile: core@4.0.0 + generic@4.0.0",
+            "Project Profile: core@4.1.0 + generic@4.1.0",
             f"Profile Hash: {PROFILE_HASH}",
             "1. Objective: 导出 CSV",
             "2. Background: 用户需要",
@@ -166,7 +166,7 @@ def make_manifest(
     return (
         f"# 00 CONTEXT MANIFEST — {TASK_ID}\n\n"
         f"- Workflow Version: {workflow_version}\n"
-        "- Project Profile: core@4.0.0 + generic@4.0.0\n"
+        "- Project Profile: core@4.1.0 + generic@4.1.0\n"
         f"- Profile Hash: {profile_hash}\n"
         f"- Task ID: {TASK_ID}\n"
         f"- Base Commit: {commit}\n"
@@ -322,12 +322,12 @@ class ValidatorTestBase(unittest.TestCase):
                 "\n".join(
                     [
                         "schema_version = 1",
-                        'kit_version = "4.0.0"',
+                        'kit_version = "4.1.0"',
                         'workflow_version = "v4.0"',
                         'project_name = "Test Project"',
                         f'profile_hash = "{PROFILE_HASH}"',
                         'layers = ["core", "generic"]',
-                        'layer_versions = ["core@4.0.0", "generic@4.0.0"]',
+                        'layer_versions = ["core@4.1.0", "generic@4.1.0"]',
                         "",
                     ]
                 ),
@@ -990,7 +990,7 @@ class TestCrossFileConsistency(ValidatorTestBase):
     def test_approval_task_id_mismatch_rejected(self) -> None:
         files = self.base_files()
         files["ApprovalRecord.md"] = make_approval().replace(
-            TASK_ID, "GD-2026-9999"
+            TASK_ID, "tsk-99"
         )
 
         report = self.run_validate(files, "worker")
@@ -1002,7 +1002,7 @@ class TestCrossFileConsistency(ValidatorTestBase):
         files = self.base_files()
         files["ApprovalRecord.md"] = make_approval()
         files["ExecutionReport-A01.md"] = make_exec_report(
-            task_id="GD-2026-9999"
+            task_id="tsk-99"
         )
 
         report = self.run_validate(files, "watchdog")
@@ -1149,7 +1149,7 @@ class TestCliContract(unittest.TestCase):
 
     def test_missing_directory_exit_code_is_one(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            missing = Path(tmp) / "GD-9999-0000"
+            missing = Path(tmp) / "tsk-99"
             self.assertEqual(vh.main([str(missing), "--for", "worker"]), 1)
 
 
@@ -1176,12 +1176,12 @@ class TestAutomaticDiffAudit(unittest.TestCase):
             ),
             "AgentContext/WorkflowLock.toml": (
                 "schema_version = 1\n"
-                'kit_version = "4.0.0"\n'
+                'kit_version = "4.1.0"\n'
                 'workflow_version = "v4.0"\n'
                 'project_name = "Test Project"\n'
                 f'profile_hash = "{PROFILE_HASH}"\n'
                 'layers = ["core", "generic"]\n'
-                'layer_versions = ["core@4.0.0", "generic@4.0.0"]\n'
+                'layer_versions = ["core@4.1.0", "generic@4.1.0"]\n'
             ),
             "src/app/feature.py": "VALUE = 1\n",
             "pyproject.toml": "[project]\nname = 'demo'\n",

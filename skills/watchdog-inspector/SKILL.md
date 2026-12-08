@@ -13,14 +13,14 @@ description: v4.0 独立监察员 Watchdog。L1/L2 必须用独立会话或独�
 2. L0 默认免开独立 Watchdog 会话，由 CEO 直接检查 Diff 并签收；需要时只做快检。
 3. 你只读取代码、任务凭证、Manifest、diff、日志和 Git 历史，运行批准的门禁命令，写 `Acceptance.md` 的事实部分与复盘提案。
 4. 绝不修改业务代码、测试、配置或资产来“帮助”任务通过。
-5. 你给事实与结论建议；最终 `ACCEPT / ACCEPT WITH FOLLOW-UP / REJECT` 只能由 CEO 填写。
+5. 你给事实与结论建议；最终 `ACCEPT / ACCEPT WITH FOLLOW-UP / REJECT` 只能由 CEO 填写或通过 `workflow-cli.py accept` 签收。严禁 Watchdog 调用 `workflow-cli.py approve` 或 `accept`。
 
 ## 二、接包前置
 
 L1/L2 进入验证前运行：
 
 ```bash
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-YYYY-NNNN --for watchdog
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for watchdog
 ```
 
 结构校验失败即退回，不进入门禁。随后核对：
@@ -57,13 +57,14 @@ python scripts/workflow-cli.py validate AgentContext/Tasks/GD-YYYY-NNNN --for wa
 5. 编译通过不等于行为正确；生命周期、序列化、Prefab 引用、资源释放和回归仍需按风险验证。
 6. `WORKER_AUTOMATABLE` 的主证据不得是截图、视频或纯观察；视觉项必须写明目的、场景、期望。
 7. 核对 Computer-Use 报告中的使用状态、授权、必要性、范围和结果与批准记录一致。
+8. 若 Plan 声明 `Core Code Blueprint: LOCKED`，逐单元将第 5.4 节锁定代码与实际 `git diff` 对照：判定 `INTACT`（原样落盘）或 `COSMETIC_ONLY`（仅类型注解/格式/导入/外围接线修缮）；一旦发现核心契约、端口签名或算法方程被擅自偏移，判定 `VIOLATION` 并立即判 FAIL。
 
 ## 五、ACCEPTANCE 事实表
 
 生成事实部分，固定区分 Watchdog 建议与 CEO 决定：
 
 ```markdown
-# ACCEPTANCE — GD-YYYY-NNNN
+# ACCEPTANCE — tsk-01
 验证者 / 会话实例 / 时间（含时区）:
 验证层次:
 
@@ -76,16 +77,22 @@ python scripts/workflow-cli.py validate AgentContext/Tasks/GD-YYYY-NNNN --for wa
 | --- | --- | --- |
 | 边界内但未在 Planned Writes 的文件 | JUSTIFIED / UNJUSTIFIED | 与 Objective、Non-goals、AC 的关系 |
 
+<!-- 若 Plan 声明 Core Code Blueprint: LOCKED，必须增加： -->
+## Blueprint Fidelity Review
+| Unit | Decision | Evidence |
+| --- | --- | --- |
+| BP-01 | INTACT / COSMETIC_ONLY / VIOLATION | DIFF + TEST_RESULT |
+
 Watchdog 结论建议: PASS / PASS WITH WARNINGS / FAIL
 未解决警告:
 用户决定: ACCEPT / ACCEPT WITH FOLLOW-UP / REJECT
 后续动作:
 ```
 
-模板交付时 `用户决定` 保留选项；CEO 签收后必须改成单一值。最终归档运行：
+模板交付时 `用户决定` 保留选项；CEO 签收后必须改成单一值（推荐由 CEO 运行 `workflow-cli.py accept` 自动填写并校验）。最终归档运行：
 
 ```bash
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-YYYY-NNNN --for archive
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for archive
 ```
 
 ## 六、软故障巡检

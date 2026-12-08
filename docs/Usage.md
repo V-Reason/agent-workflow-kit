@@ -325,40 +325,42 @@ Profile 是纯声明式 TOML，不支持任意 hook。schema、action 类型、o
 
 ## 9. 创建任务
 
-从装配项目的 `AgentContext/Tasks/Templates/` 复制所需凭证到：
+推荐使用 `new-task` 自动分配下一个 `tsk-NN` 编号并预填 Profile 身份：
 
-```text
-AgentContext/Tasks/GD-YYYY-NNNN/
+```bash
+python scripts/workflow-cli.py new-task . --title "实现某特性"
 ```
 
-填写 `TaskBrief.md` 时，从 lock 复制：
+也可手工从 `AgentContext/Tasks/Templates/` 复制凭证到 `AgentContext/Tasks/tsk-NN/`（历史 `GD-YYYY-NNNN` 仍兼容并会给出 WARN）。
+
+填写 `TaskBrief.md` 时，Profile 身份来自 lock（`new-task` 会自动写入）：
 
 ```text
-Project Profile: core@4.0.0 + generic@4.0.0 + python@4.0.0
+Project Profile: core@4.1.0 + generic@4.1.0 + python@4.1.0
 Profile Hash: sha256:...
 ```
 
-Planner 的 `Plan-vNN.md` 必须记录相同值。Secretary 更新 `AgentContext/ProjectBoard.md`。
+Planner 的 `Plan-vNN.md` 必须记录相同值。若启用 **Core Code Blueprint** 模式，Planner 可在 Metadata 声明 `Core Code Blueprint: LOCKED`，并在第 5.4 节写出锁定核心代码单元。Secretary 更新 `AgentContext/ProjectBoard.md`。
 
 ## 10. 生成上下文
 
 Agent Planner 默认直接只读仓库，Secretary 可生成固定基线：
 
 ```bash
-python scripts/workflow-cli.py stage AgentContext/Tasks/GD-2026-0001
+python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01
 ```
 
 Chat Planner 需要具体源文件时：
 
 ```bash
-python scripts/workflow-cli.py stage AgentContext/Tasks/GD-2026-0001 \
+python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01 \
   --files src/app/domain/models.py
 ```
 
 分轮补料：
 
 ```bash
-python scripts/workflow-cli.py stage AgentContext/Tasks/GD-2026-0001 \
+python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01 \
   --append --reason "确认调用契约" \
   --files src/app/interfaces/cli.py
 ```
@@ -373,14 +375,20 @@ python scripts/workflow-cli.py stage AgentContext/Tasks/GD-2026-0001 \
 
 `FeedDrop/` 与 `NeedFiles/` 被 Git 忽略，不应提交。
 
-## 11. 交接门禁
+## 11. 交接门禁与 CEO 命令行签批
 
 ```bash
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for planner
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for worker
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for watchdog
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0001 --for archive
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for planner
+python scripts/workflow-cli.py approve AgentContext/Tasks/tsk-01
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for worker
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for watchdog
+python scripts/workflow-cli.py accept AgentContext/Tasks/tsk-01 --decision ACCEPT --note "通过"
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for archive
 ```
+
+- `approve`（CEO 专属）：预检 `--for planner` → 展示边界摘要并确认 → 将最新 `Plan-vNN.md` 标为 `APPROVED` 并生成 `ApprovalRecord.md` → 自动校验 `--for worker`（失败则原子回滚）。
+- `accept`（CEO 专属）：在 Watchdog 生成 `Acceptance.md` 后写入唯一 `用户决定`、自动标记 `CEO_MANUAL_ACCEPTANCE` 项（支持 `--ac AC-02=FAIL` 显式覆盖 CEO 项）并追加签收段 → 自动校验 `--for archive`（失败则原子回滚）。
+- 非交互环境调用 `approve` / `accept` 必须显式传 `--yes`；各 AI 角色严禁代为调用。
 
 校验器会检查 Task Brief、Manifest、Plan 中的 Profile 身份与当前项目 lock 完全一致。v3.1 任务作为历史保留，但不能作为 v4.0 活跃交接通过。
 
@@ -388,11 +396,11 @@ Watchdog/archive 还会自动审计批准 Base Commit 到工作区的 Git Diff�
 
 ## 12. L0 快速通道
 
-L0 mini brief 必须包含：
+可用 `new-task --l0` 生成 L0 mini 骨架，格式要求如下：
 
 ```markdown
-Task ID: GD-2026-0099 / Task Level: L0 / Workflow Version: v4.0 / Base Commit: <commit>
-Project Profile: core@4.0.0 + generic@4.0.0
+Task ID: tsk-09 / Task Level: L0 / Workflow Version: v4.0 / Base Commit: <commit>
+Project Profile: core@4.1.0 + generic@4.1.0
 Profile Hash: sha256:...
 目标与验收: WORKER_AUTOMATABLE / WORKER / TEST_RESULT / <命令> exit 0
 文件边界: MODIFY `<path>`; FORBIDDEN `<path>`; Computer-Use Authorization: NONE
@@ -401,7 +409,7 @@ Profile Hash: sha256:...
 归档：
 
 ```bash
-python scripts/workflow-cli.py validate AgentContext/Tasks/GD-2026-0099 --l0 --for archive
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-09 --l0 --for archive
 ```
 
 ## 13. Unity 与 Computer-Use
