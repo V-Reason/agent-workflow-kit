@@ -1,6 +1,6 @@
 # ProjectBoard — {{project_name}}
 
-Workflow Version: v4.0
+Workflow Version: v5.0
 
 ## Attention Queue
 

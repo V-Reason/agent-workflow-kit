@@ -1,41 +1,28 @@
-# RECON REPORT（只读调查，禁止写入）— 附录 F 模板
+# RECON REPORT（按需只读调查）
 
-> 使用：上下文缺失或超预算时由取材员（只读形态）填写，产出后并入上下文包；不构成执行授权。
+> 仅在跨模块未知项复杂或网页 Chat 补料时按需填写；不构成执行授权。
 
 Task ID: tsk-NN / 请求人: <CEO 或 Planner> / 调查时间: <YYYY-MM-DD HH:MM 时区>
-调查者: <Secretary 只读取材或独立只读 Agent>
+Workflow Version: v5.0
 
 ## 1. Scope
-允许读取的路径与搜索范围（逐条列出）：
-- <路径/关键词 1>
-- <路径/关键词 2>
+- <允许读取的路径与搜索关键词>
 
 ## 2. Repo Map Check
-ModuleMap 核验：<一致 / 漂移>（漂移文件与现状逐条列出）
+- `Knowledge/ModuleMap.md` 核验：<一致 / 漂移项>
 
 ## 3. Key Files
 | 路径 | 一句话职责 |
 | --- | --- |
-| <路径> | <职责> |
+| `<路径>` | <职责> |
 
 ## 4. Interface Facts
-接口与依赖事实，每条标 VERIFIED / OBSERVED / INFERRED：
-- <事实 1（VERIFIED）>
-- <事实 2（INFERRED，验证方式：...）>
+- <事实（VERIFIED / OBSERVED / INFERRED）>
 
 ## 5. Risks
-风险点与疑似坑（引用文件与行号）：
-- <风险 1>
+- <风险点（引用文件与行号）>
 
-## 6. Context Manifest
-建议由 `workflow-cli.py stage` 物理投喂的真实文件与 Token 预算：
-- 固定层：<核对 L1>；模块层：<核对 L2>；代码层：<文件清单与估算>
+## 6. Evidence
+- `<搜索命令或关键词摘要>`
 
-## 7. Evidence
-命令、搜索关键词与输出位置：
-- `<命令 / 关键词 → Evidence 路径>`
-
-去向：Chat Planner 缺文件时由 Secretary 运行
-`workflow-cli.py stage --append --reason "<未解决未知项>" --files <paths>` 创建下一个
-`NeedFiles/RoundNN/`；Agent Planner 可直接只读检索仓库，仅在仓库外材料、敏感边界或冻结快照时升级。随后回 PLANNING / 原阶段。
-本报告不构成执行授权，不得包含任何项目文件修改。
+> 网页 Chat 模式需增量补料时，由 Secretary 运行 `workflow-cli.py stage AgentContext/Tasks/tsk-NN --append --reason "<未知项>" --files <paths>`。

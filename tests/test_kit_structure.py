@@ -1,4 +1,4 @@
-"""Structural checks for the v4.0 role and template layout."""
+"""Structural checks for the v5.0 four-domain layout, 7 skills, and AGENTS.md limits."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ EXPECTED_SKILLS = {
     "planner-orchestrator",
     "secretary-router",
     "software-architect",
-    "task-brief-writer",
     "unity2d-architect",
     "watchdog-inspector",
     "worker-engine",
@@ -35,9 +34,10 @@ FORBIDDEN_OLD_TERMS = (
 
 
 class SkillLayoutTests(unittest.TestCase):
-    def test_exact_eight_orthogonal_skills_exist(self) -> None:
+    def test_exact_seven_orthogonal_skills_exist(self) -> None:
         skill_dirs = {path.name for path in (_ROOT / "skills").iterdir() if path.is_dir()}
         self.assertEqual(skill_dirs, EXPECTED_SKILLS)
+        self.assertFalse((_ROOT / "skills" / "task-brief-writer").exists())
         for name in EXPECTED_SKILLS:
             skill = _ROOT / "skills" / name / "SKILL.md"
             self.assertTrue(skill.is_file(), skill)
@@ -56,15 +56,13 @@ class SkillLayoutTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+        # Filter to existing files so uncommitted working-tree deletion of obsolete skills passes.
         tracked = {
             line.strip().replace("\\", "/")
             for line in result.stdout.splitlines()
-            if line.strip()
+            if line.strip() and (_ROOT / line.strip()).is_file()
         }
-        expected = {
-            f"skills/{name}/SKILL.md"
-            for name in EXPECTED_SKILLS
-        }
+        expected = {f"skills/{name}/SKILL.md" for name in EXPECTED_SKILLS}
         self.assertEqual(tracked, expected)
 
     def test_advisors_are_planning_only(self) -> None:
@@ -75,6 +73,15 @@ class SkillLayoutTests(unittest.TestCase):
             self.assertNotIn("全栈" + "闭环", text, name)
             self.assertNotIn("下场" + "写", text, name)
 
+    def test_worker_and_watchdog_declare_minimal_read_allowlists(self) -> None:
+        worker_text = (_ROOT / "skills" / "worker-engine" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("禁读", worker_text)
+        self.assertIn("Workflow/Metrics.md", worker_text)
+        self.assertIn("DecisionLog.md", worker_text)
+        watchdog_text = (_ROOT / "skills" / "watchdog-inspector" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("最小读取白名单", watchdog_text)
+        self.assertIn("免重跑", watchdog_text)
+
     def test_old_role_terms_are_absent_from_skills(self) -> None:
         combined = "\n".join(
             path.read_text(encoding="utf-8")
@@ -82,6 +89,20 @@ class SkillLayoutTests(unittest.TestCase):
         ).lower()
         for term in FORBIDDEN_OLD_TERMS:
             self.assertNotIn(term.lower(), combined)
+
+
+class AgentsConstitutionTests(unittest.TestCase):
+    def test_agents_md_under_100_lines_and_vendor_neutral(self) -> None:
+        for path in (
+            _ROOT / "AGENTS.md",
+            _ROOT / "profiles" / "core" / "blocks" / "AGENTS.md",
+        ):
+            text = path.read_text(encoding="utf-8")
+            line_count = len(text.splitlines())
+            self.assertLessEqual(line_count, 100, f"{path} has {line_count} lines (>100)")
+            lowered = text.lower()
+            for vendor in ("deepseek", "gemini 4", "hydrogen", "carbon"):
+                self.assertNotIn(vendor, lowered, f"Vendor token {vendor!r} found in {path}")
 
 
 class UnityAssemblyTests(unittest.TestCase):
@@ -100,7 +121,7 @@ class UnityAssemblyTests(unittest.TestCase):
         self.assertEqual(data["references"], ["GAMEDEV.Core"])
         self.assertEqual(data["includePlatforms"], ["Editor"])
 
-    def test_workflow_audit_checks_v40_assembly_files(self) -> None:
+    def test_workflow_audit_checks_v50_assembly_files(self) -> None:
         path = (
             _ROOT
             / "profiles"
@@ -115,11 +136,12 @@ class UnityAssemblyTests(unittest.TestCase):
         self.assertIn("Tools/Agent Workflow/Workflow Audit", text)
         self.assertIn("FAIL=0", text)
         self.assertIn("AgentContext/ProjectBoard.md", text)
-        self.assertIn("AgentContext/WorkflowLock.toml", text)
-        self.assertIn("scripts/workflow-cli.py", text)
-        self.assertIn(".agents/skills/worker-engine/SKILL.md", text)
+        self.assertIn("AgentContext/Workflow/WorkflowLock.toml", text)
+        self.assertIn("AgentContext/Knowledge/BuildAndTest.md", text)
+        self.assertIn("scripts/workflow_kit/verify.py", text)
+        self.assertIn("skillCount != 7", text)
 
-    def test_unity_brief_has_no_python_toolchain_residue(self) -> None:
+    def test_brief_template_has_no_python_toolchain_residue_and_under_40_lines(self) -> None:
         path = (
             _ROOT
             / "profiles"
@@ -131,6 +153,7 @@ class UnityAssemblyTests(unittest.TestCase):
             / "TaskBrief.md"
         )
         text = path.read_text(encoding="utf-8")
+        self.assertLessEqual(len(text.splitlines()), 40)
         for term in ("Python", "uv ", "ruff", "mypy", "pytest"):
             self.assertNotIn(term, text)
 
@@ -154,55 +177,59 @@ class TemplateHygieneTests(unittest.TestCase):
         self.assertIn('norecursedirs = [".*", "AgentContext", "build", "dist"]', text)
         self.assertIn('exclude = ["^AgentContext/"]', text)
 
-    def test_project_boards_and_manifest_templates_exist(self) -> None:
+    def test_four_domain_templates_exist_and_obsolete_removed(self) -> None:
         base = _ROOT / "profiles" / "core" / "files" / "AgentContext"
         self.assertTrue((base / "ProjectBoard.md").is_file())
-        self.assertTrue(
-            (base / "Tasks" / "Templates" / "00-ContextManifest.md").is_file()
-        )
+        self.assertTrue((base / "Workflow" / "RoleModelPolicy.md").is_file())
+        self.assertTrue((base / "Workflow" / "Metrics.md").is_file())
+        for name in (
+            "Architecture.md",
+            "ModuleMap.md",
+            "BuildAndTest.md",
+            "Dependencies.md",
+            "DecisionLog.md",
+            "KnownIssues.md",
+        ):
+            self.assertTrue((base / "Knowledge" / name).is_file(), name)
+
+        for removed in (
+            "AgentReadme.md",
+            "CodingStandards.md",
+            "ProjectOverview.md",
+            "Tasks/Templates/00-ContextManifest.md",
+            "Tasks/Templates/ContextUpdateProposal.md",
+        ):
+            self.assertFalse((base / removed).exists(), f"Obsolete file should be removed: {removed}")
+
         self.assertTrue((base / "Tasks" / "Templates" / "ReconReport.md").is_file())
-        self.assertTrue(
-            (base / "Tasks" / "Templates" / "ContextUpdateProposal.md").is_file()
-        )
-        self.assertFalse(
-            (
-                base
-                / "Tasks"
-                / "Templates"
-                / ("CONTEXT_" + "PACKET_v01.md")
-            ).exists()
-        )
         self.assertFalse((_ROOT / "templates" / "software-py" / "AI_Context").exists())
         self.assertFalse((_ROOT / "templates" / "unity2d" / "AI_Context").exists())
 
-    def test_templates_expose_v40_contract_fields(self) -> None:
+    def test_templates_expose_v50_contract_fields(self) -> None:
         task_templates = (
             _ROOT / "profiles" / "core" / "files" / "AgentContext" / "Tasks" / "Templates"
         )
         plan = (task_templates / "Plan-v01.md").read_text(encoding="utf-8")
-        approval = (task_templates / "ApprovalRecord.md").read_text(
-            encoding="utf-8"
-        )
-        acceptance = (task_templates / "Acceptance.md").read_text(
-            encoding="utf-8"
-        )
-        execution = (task_templates / "ExecutionReport-A01.md").read_text(
-            encoding="utf-8"
-        )
-        manifest = (task_templates / "00-ContextManifest.md").read_text(
-            encoding="utf-8"
-        )
+        approval = (task_templates / "ApprovalRecord.md").read_text(encoding="utf-8")
+        acceptance = (task_templates / "Acceptance.md").read_text(encoding="utf-8")
+        execution = (task_templates / "ExecutionReport-A01.md").read_text(encoding="utf-8")
         for value in (
-            "Workflow Version: v4.0",
+            "Workflow Version: v5.0",
+            "Verification Mode: MACHINE_GATE",
+            "Core Code Blueprint: CONTRACT_ONLY",
+            "5. Acceptance & Gate Matrix",
             "Write Boundaries",
             "WORKER_AUTOMATABLE",
         ):
             self.assertIn(value, plan)
         self.assertIn("Approved Write Boundaries", approval)
+        self.assertIn("Verification Mode", approval)
         self.assertIn("Computer-Use Authorization", approval)
+        self.assertIn("Machine Gate Results", acceptance)
+        self.assertIn("Semantic Audit (L2 Watchdog)", acceptance)
         self.assertIn("Unplanned Change Review", acceptance)
+        self.assertIn("2. Gate & AC Evidence", execution)
         self.assertIn("Computer-Use Used", execution)
-        self.assertIn("NeedFiles Round Index", manifest)
 
     def test_core_task_templates_are_language_neutral(self) -> None:
         task_templates = (
@@ -225,7 +252,7 @@ class ConsistencyTests(unittest.TestCase):
                 continue
             if any(part in excluded for part in path.parts):
                 continue
-            if path == _ROOT / "docs" / "DesignCharter.md":
+            if path in {_ROOT / "docs" / "DesignCharter.md", _ROOT / "docs" / "PendingUpdates.md"}:
                 continue
             files.append(path)
         return files

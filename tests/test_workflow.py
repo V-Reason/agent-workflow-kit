@@ -1,4 +1,4 @@
-"""End-to-end tests for the v4.0 project workflow assembler."""
+"""End-to-end tests for the v5.0 project workflow assembler."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class WorkflowCreateTests(unittest.TestCase):
                 )
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue((project / "AgentContext" / "WorkflowLock.toml").is_file())
+            self.assertTrue((project / "AgentContext" / "Workflow" / "WorkflowLock.toml").is_file())
 
     def test_create_generic_project_installs_complete_workflow(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -72,8 +72,8 @@ class WorkflowCreateTests(unittest.TestCase):
             self.assertEqual(payload["status"], "ok")
             self.assertEqual(payload["project"], str(project.resolve()))
             self.assertTrue((project / "AGENTS.md").is_file())
-            self.assertTrue((project / "AgentContext" / "WorkflowProfile.toml").is_file())
-            self.assertTrue((project / "AgentContext" / "WorkflowLock.toml").is_file())
+            self.assertTrue((project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").is_file())
+            self.assertTrue((project / "AgentContext" / "Workflow" / "WorkflowLock.toml").is_file())
             self.assertTrue((project / "scripts" / "workflow-cli.py").is_file())
             self.assertTrue((project / "scripts" / "workflow_kit" / "stage_context.py").is_file())
             self.assertTrue((project / "scripts" / "workflow_kit" / "validate_handover.py").is_file())
@@ -85,7 +85,7 @@ class WorkflowCreateTests(unittest.TestCase):
             )
             self.assertIn(
                 'name = "Demo Project"',
-                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
+                (project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").read_text(
                     encoding="utf-8"
                 ),
             )
@@ -192,7 +192,7 @@ class WorkflowCreateTests(unittest.TestCase):
             self.assertIn("/AgentContext/", gitignore)
             self.assertIn(
                 "git_track_workflow = false",
-                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
+                (project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").read_text(
                     encoding="utf-8"
                 ),
             )
@@ -311,7 +311,7 @@ class WorkflowAttachTests(unittest.TestCase):
                 "--json",
             )
             self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
-            profile_text = (project / "AgentContext" / "WorkflowProfile.toml").read_text(
+            profile_text = (project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").read_text(
                 encoding="utf-8"
             )
             self.assertIn('owner = "alice"', profile_text)
@@ -355,7 +355,7 @@ class WorkflowAttachTests(unittest.TestCase):
             self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
             agents = (project / "AGENTS.md").read_text(encoding="utf-8")
             self.assertIn("AGENT_WORKFLOW_KIT:python", agents)
-            profile_text = (project / "AgentContext" / "WorkflowProfile.toml").read_text(
+            profile_text = (project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").read_text(
                 encoding="utf-8"
             )
             self.assertIn('"python"', profile_text)
@@ -430,7 +430,7 @@ class WorkflowUnityTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             self.assertFalse((project / "AGENTS.md").exists())
-            self.assertTrue((project / "AgentContext" / "WorkflowConflicts.md").is_file())
+            self.assertTrue((project / "AgentContext" / "Workflow" / "WorkflowConflicts.md").is_file())
 
     def test_attach_rejects_unity_starter_with_create_hint(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -502,7 +502,7 @@ class WorkflowUnityTests(unittest.TestCase):
             self.assertIn("*.cs text eol=lf", attrs)
             self.assertIn(
                 "git_lfs = true",
-                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
+                (project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").read_text(
                     encoding="utf-8"
                 ),
             )
@@ -567,7 +567,7 @@ class WorkflowUnityTests(unittest.TestCase):
             self.assertIn("*.png filter=lfs diff=lfs merge=lfs -text", attrs)
             self.assertIn(
                 "git_lfs = true",
-                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
+                (project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").read_text(
                     encoding="utf-8"
                 ),
             )
@@ -754,7 +754,7 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
                 (project / "TEAM.txt").read_text(encoding="utf-8"),
                 "local edit\n",
             )
-            self.assertTrue((project / "AgentContext" / "WorkflowConflicts.md").is_file())
+            self.assertTrue((project / "AgentContext" / "Workflow" / "WorkflowConflicts.md").is_file())
 
     def test_sync_updates_managed_block_without_touching_user_text(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -968,7 +968,7 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
                 "--json",
             )
             self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
-            lock_text = (project / "AgentContext" / "WorkflowLock.toml").read_text(
+            lock_text = (project / "AgentContext" / "Workflow" / "WorkflowLock.toml").read_text(
                 encoding="utf-8"
             )
             self.assertIn("[[seeded_files]]", lock_text)
@@ -1209,7 +1209,7 @@ class WorkflowStatusAndSyncTests(unittest.TestCase):
                 "--json",
             )
             self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
-            lock_path = project / "AgentContext" / "WorkflowLock.toml"
+            lock_path = project / "AgentContext" / "Workflow" / "WorkflowLock.toml"
             raw = lock_path.read_text(encoding="utf-8")
             head = raw.split("[[seeded_files]]", 1)[0]
             lock_path.write_text(head, encoding="utf-8")
@@ -1244,7 +1244,7 @@ class WorkflowReplTests(unittest.TestCase):
                     f"/project {project}\n"
                     "/status\n"
                     "/doctor\n"
-                    "/stage AgentContext/Tasks/tsk-01\n"
+                    "/stage AgentContext/Tasks/tsk-01 --chat\n"
                     "/validate --list --for planner\n"
                     "/statu\n"
                     "/status --unknown-flag\n"
@@ -1256,7 +1256,7 @@ class WorkflowReplTests(unittest.TestCase):
             self.assertIn("任务与门禁", repl_out.stdout)
             self.assertIn("Repl Demo", repl_out.stdout)
             self.assertIn("doctor OK", repl_out.stdout)
-            self.assertTrue((task / "FeedDrop" / "L1-ProjectOverview.md").is_file())
+            self.assertTrue((task / "FeedDrop" / "L1-Architecture.md").is_file())
             self.assertIn("TaskBrief.md", repl_out.stdout)
             self.assertIn("相近：/status", repl_out.stdout)
 
@@ -1309,6 +1309,7 @@ class WorkflowReplTests(unittest.TestCase):
                 ("/validate ", "/validate "),
                 ("/stage ", "/stage "),
                 ("/approve ", "/approve "),
+                ("/verify ", "/verify "),
                 ("/accept ", "/accept "),
                 ("/validate AgentContext/Ta", "/validate "),
                 ("/validate --for ", "/validate --for "),
@@ -1372,7 +1373,7 @@ class WorkflowReplTests(unittest.TestCase):
                         "",
                     ]
                 )
-            lock_path = project / "AgentContext" / "WorkflowLock.toml"
+            lock_path = project / "AgentContext" / "Workflow" / "WorkflowLock.toml"
             raw_lock = lock_path.read_text(encoding="utf-8")
             head, sep, tail = raw_lock.partition("[[seeded_files]]")
             lock_path.write_text(
@@ -1443,7 +1444,7 @@ class WorkflowReplTests(unittest.TestCase):
             self.assertNotIn("/AGENTS.md", gitignore)
             self.assertNotIn(
                 "git_track_workflow",
-                (project / "AgentContext" / "WorkflowProfile.toml").read_text(
+                (project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").read_text(
                     encoding="utf-8"
                 ),
             )
@@ -1511,8 +1512,8 @@ class WorkflowLifecycleTests(unittest.TestCase):
             self.assertEqual(zip_path.parent.resolve(), project.parent.resolve())
             with zipfile.ZipFile(zip_path) as zf:
                 names = set(zf.namelist())
-            self.assertIn("AgentContext/WorkflowProfile.toml", names)
-            self.assertIn("AgentContext/WorkflowLock.toml", names)
+            self.assertIn("AgentContext/Workflow/WorkflowProfile.toml", names)
+            self.assertIn("AgentContext/Workflow/WorkflowLock.toml", names)
             self.assertIn("AGENTS.md", names)
             self.assertIn("scripts/workflow-cli.py", names)
 
@@ -1583,15 +1584,15 @@ class WorkflowLifecycleTests(unittest.TestCase):
             self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
             kept_payload = json.loads(kept.stdout)
             self.assertTrue(Path(kept_payload["backup_path"]).is_file())
-            self.assertFalse((project / "AgentContext" / "WorkflowProfile.toml").exists())
-            self.assertFalse((project / "AgentContext" / "WorkflowLock.toml").exists())
+            self.assertFalse((project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").exists())
+            self.assertFalse((project / "AgentContext" / "Workflow" / "WorkflowLock.toml").exists())
             self.assertFalse((project / "AGENTS.md").exists())
             self.assertFalse((project / "scripts" / "workflow-cli.py").exists())
             self.assertTrue((project / "AgentContext" / "ProjectBoard.md").is_file())
-            self.assertTrue((project / "AgentContext" / "BuildAndTest.md").is_file())
+            self.assertTrue((project / "AgentContext" / "Knowledge" / "BuildAndTest.md").is_file())
             self.assertNotIn(
                 "AGENT_WORKFLOW_KIT:python:python",
-                (project / "AgentContext" / "BuildAndTest.md").read_text(encoding="utf-8"),
+                (project / "AgentContext" / "Knowledge" / "BuildAndTest.md").read_text(encoding="utf-8"),
             )
             self.assertTrue((project / "src" / "main.py").is_file())
             readme_after = (project / "README.md").read_text(encoding="utf-8")
@@ -1623,10 +1624,10 @@ class WorkflowLifecycleTests(unittest.TestCase):
             agents_path.write_text("CORRUPTED AGENTS\n", encoding="utf-8")
             gitignore_path = project / ".gitignore"
             gitignore_path.write_text("# user ignore\n# BEGIN AGENT_WORKFLOW_KIT:core:core\nbroken\n", encoding="utf-8")
-            conflicts_report = project / "AgentContext" / "WorkflowConflicts.md"
+            conflicts_report = project / "AgentContext" / "Workflow" / "WorkflowConflicts.md"
             conflicts_report.write_text("# stale conflict\n", encoding="utf-8")
-            overview_path = project / "AgentContext" / "ProjectOverview.md"
-            overview_path.write_text("# My Custom Overview\n", encoding="utf-8")
+            overview_path = project / "AgentContext" / "Knowledge" / "Architecture.md"
+            overview_path.write_text("# My Custom Architecture\n", encoding="utf-8")
             app_files = list((project / "src").rglob("*.py"))
             self.assertTrue(app_files)
             app_file = app_files[0]
@@ -1649,7 +1650,7 @@ class WorkflowLifecycleTests(unittest.TestCase):
             gitignore_after = gitignore_path.read_text(encoding="utf-8")
             self.assertIn("# user ignore", gitignore_after)
             self.assertIn("END AGENT_WORKFLOW_KIT:core:core", gitignore_after)
-            self.assertEqual(overview_path.read_text(encoding="utf-8"), "# My Custom Overview\n")
+            self.assertEqual(overview_path.read_text(encoding="utf-8"), "# My Custom Architecture\n")
             self.assertEqual(
                 app_file.read_text(encoding="utf-8"),
                 "# user business logic MUST survive\nVALUE = 42\n",
@@ -1668,7 +1669,7 @@ class WorkflowLifecycleTests(unittest.TestCase):
                 0,
                 reinstalled_seeded.stdout + reinstalled_seeded.stderr,
             )
-            self.assertNotEqual(overview_path.read_text(encoding="utf-8"), "# My Custom Overview\n")
+            self.assertNotEqual(overview_path.read_text(encoding="utf-8"), "# My Custom Architecture\n")
             self.assertEqual(
                 app_file.read_text(encoding="utf-8"),
                 "# user business logic MUST survive\nVALUE = 42\n",
@@ -1735,7 +1736,7 @@ class WorkflowLifecycleTests(unittest.TestCase):
             legacy_reinstall = _run("reinstall", str(legacy), "--yes", "--json")
             self.assertEqual(legacy_reinstall.returncode, 0, legacy_reinstall.stdout + legacy_reinstall.stderr)
             legacy_payload = json.loads(legacy_reinstall.stdout)
-            self.assertTrue((legacy / "AgentContext" / "WorkflowProfile.toml").is_file())
+            self.assertTrue((legacy / "AgentContext" / "Workflow" / "WorkflowProfile.toml").is_file())
             self.assertTrue((legacy / "scripts" / "workflow-cli.py").is_file())
             self.assertTrue((legacy / "scripts" / "workflow_kit" / "ui.py").is_file())
             self.assertFalse((legacy / "AI_Context" / "WORKFLOW_PROFILE.toml").exists())
@@ -1891,17 +1892,126 @@ class WorkflowLifecycleTests(unittest.TestCase):
             )
             self.assertEqual(repl.returncode, 0, repl.stdout + repl.stderr)
             self.assertIn("已应用：", repl.stdout)
-            self.assertIn("  + AgentContext/WorkflowProfile.toml", repl.stdout)
+            self.assertIn("  + AgentContext/Workflow/WorkflowProfile.toml", repl.stdout)
             self.assertIn("  ~ AGENTS.md", repl.stdout)
-            self.assertTrue((project / "AgentContext" / "WorkflowProfile.toml").is_file())
+            self.assertTrue((project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").is_file())
             self.assertIn(
                 "git_lfs = true",
-                (project / "AgentContext" / "WorkflowProfile.toml").read_text(encoding="utf-8"),
+                (project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").read_text(encoding="utf-8"),
             )
             self.assertIn(
                 "git_track_workflow = false",
-                (project / "AgentContext" / "WorkflowProfile.toml").read_text(encoding="utf-8"),
+                (project / "AgentContext" / "Workflow" / "WorkflowProfile.toml").read_text(encoding="utf-8"),
             )
+
+    def test_reinstall_upgrades_v41_flat_project_to_v50_four_domain(self) -> None:
+        import hashlib
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            proj = Path(temp) / "dnn-v41"
+            (proj / "AgentContext" / "Tasks" / "GD-2026-0001").mkdir(parents=True)
+            (proj / "AgentContext" / "Tasks" / "Templates").mkdir(parents=True)
+            (proj / ".agents" / "skills" / "task-brief-writer").mkdir(parents=True)
+            (proj / "src").mkdir()
+            (proj / "src" / "main.py").write_text("print('ok')\n", encoding="utf-8")
+
+            # Frozen v4 archived task must stay completely untouched
+            (proj / "AgentContext" / "Tasks" / "GD-2026-0001" / "Acceptance.md").write_text(
+                "# GD-2026-0001 archived\n", encoding="utf-8"
+            )
+            (proj / "AgentContext" / "ProjectBoard.md").write_text(
+                "# ProjectBoard — DNN\n| GD-2026-0001 | L2 | ARCHIVED |\n", encoding="utf-8"
+            )
+            # Obsolete v4 files + customized v4 Architecture + unmodified v4 AgentReadme
+            unmod_readme = b"# Default AgentReadme\n"
+            custom_arch = b"# Custom DNN Architecture\nLayer 1 -> Layer 2\n"
+            tbw_bytes = b"# obsolete task-brief-writer\n"
+            (proj / "AgentContext" / "AgentReadme.md").write_bytes(unmod_readme)
+            (proj / "AgentContext" / "Architecture.md").write_bytes(custom_arch)
+            (proj / ".agents" / "skills" / "task-brief-writer" / "SKILL.md").write_bytes(tbw_bytes)
+            (proj / "AgentContext" / "Tasks" / "Templates" / "ContextUpdateProposal.md").write_text(
+                "# old\n", encoding="utf-8"
+            )
+            (proj / "AgentContext" / "WorkflowProfile.toml").write_text(
+                'schema_version = 1\nworkflow_version = "v4.0"\nname = "DNN"\nlayers = ["core", "generic", "python"]\n',
+                encoding="utf-8",
+            )
+            (proj / "AgentContext" / "WorkflowLock.toml").write_text(
+                "\n".join(
+                    [
+                        "schema_version = 1",
+                        'kit_version = "4.1.0"',
+                        'workflow_version = "v4.0"',
+                        'project_name = "DNN"',
+                        'profile_hash = "sha256:' + ("c" * 64) + '"',
+                        'layers = ["core", "generic", "python"]',
+                        'layer_versions = ["core@4.1.0", "generic@4.1.0", "python@4.1.0"]',
+                        "",
+                        "[[managed_files]]",
+                        'path = ".agents/skills/task-brief-writer/SKILL.md"',
+                        'ownership = "KIT_OWNED"',
+                        f'sha256 = "sha256:{hashlib.sha256(tbw_bytes).hexdigest()}"',
+                        'layers = ["core"]',
+                        "",
+                        "[[managed_files]]",
+                        'path = "AgentContext/Tasks/Templates/ContextUpdateProposal.md"',
+                        'ownership = "KIT_OWNED"',
+                        f'sha256 = "sha256:{hashlib.sha256(b"# old\\n").hexdigest()}"',
+                        'layers = ["core"]',
+                        "",
+                        "[[seeded_files]]",
+                        'path = "AgentContext/AgentReadme.md"',
+                        f'sha256 = "sha256:{hashlib.sha256(unmod_readme).hexdigest()}"',
+                        'layers = ["core"]',
+                        "",
+                        "[[seeded_files]]",
+                        'path = "AgentContext/Architecture.md"',
+                        f'sha256 = "sha256:{hashlib.sha256(b"# empty template").hexdigest()}"',
+                        'layers = ["core"]',
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            # Plain status/doctor should block with clear v4->v5 migration hint
+            pre_doctor = _run("doctor", str(proj), "--json")
+            self.assertNotEqual(pre_doctor.returncode, 0)
+            self.assertIn("reinstall", pre_doctor.stdout + pre_doctor.stderr)
+
+            # Upgrade via reinstall --backup --yes
+            up = _run("reinstall", str(proj), "--backup", "--yes", "--json")
+            self.assertEqual(up.returncode, 0, up.stdout + up.stderr)
+            payload = json.loads(up.stdout)
+            self.assertEqual(payload["status"], "ok")
+            backup_zip = Path(payload["backup_path"])
+            self.assertTrue(backup_zip.is_file())
+            with zipfile.ZipFile(backup_zip) as zf:
+                self.assertIn("AgentContext/Architecture.md", set(zf.namelist()))
+
+            # Clean 4-domain layout at AgentContext/ top level
+            self.assertFalse((proj / "AgentContext" / "WorkflowProfile.toml").exists())
+            self.assertFalse((proj / "AgentContext" / "WorkflowLock.toml").exists())
+            self.assertFalse((proj / "AgentContext" / "AgentReadme.md").exists())
+            self.assertFalse((proj / "AgentContext" / "Architecture.md").exists())
+            self.assertFalse((proj / ".agents" / "skills" / "task-brief-writer").exists())
+            self.assertFalse((proj / "AgentContext" / "Tasks" / "Templates" / "ContextUpdateProposal.md").exists())
+
+            # Preserved historical task + ProjectBoard + staged custom v4 doc in Workflow/LegacyV4/
+            self.assertTrue((proj / "AgentContext" / "Tasks" / "GD-2026-0001" / "Acceptance.md").is_file())
+            self.assertIn("GD-2026-0001", (proj / "AgentContext" / "ProjectBoard.md").read_text(encoding="utf-8"))
+            staged_arch = proj / "AgentContext" / "Workflow" / "LegacyV4" / "Architecture.md"
+            self.assertTrue(staged_arch.is_file())
+            self.assertEqual(staged_arch.read_bytes(), custom_arch)
+            self.assertIn("AgentContext/Workflow/LegacyV4/Architecture.md", payload["v4_migrated_legacy"])
+
+            # Fresh v5.0 Knowledge + Workflow + 7 skills + doctor OK
+            self.assertTrue((proj / "AgentContext" / "Workflow" / "WorkflowLock.toml").is_file())
+            self.assertTrue((proj / "AgentContext" / "Workflow" / "RoleModelPolicy.md").is_file())
+            self.assertTrue((proj / "AgentContext" / "Knowledge" / "Architecture.md").is_file())
+            doc = _run("doctor", str(proj), "--json")
+            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
 
 
 if __name__ == "__main__":

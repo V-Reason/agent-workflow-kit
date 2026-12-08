@@ -1,4 +1,4 @@
-"""CEO-only signoff commands: approve (Plan -> ApprovalRecord) and accept (Acceptance)."""
+"""CEO-only signoff commands: approve (Plan -> ApprovalRecord) and accept (Acceptance + Ledger)."""
 
 from __future__ import annotations
 
@@ -12,12 +12,26 @@ from pathlib import Path
 
 from . import WORKFLOW_VERSION
 from .errors import UsageError
+from .ledger import (
+    BOARD_RELPATH,
+    METRICS_RELPATH,
+    append_metrics_row,
+    clear_board_attention,
+    upsert_board_attention,
+    upsert_board_ticket,
+)
+from .lockfile import LOCK_PATH
 from .task_id import TASK_ID_HINT, classify_task_id
 from .validate_handover import (
     ACCEPTANCE_DECISIONS,
     AC_RESULTS,
+    EXEC_REPORT_PATTERN,
     PLAN_FILE_PATTERN,
+    TASK_LEVEL_FIELD_RE,
+    VERIFICATION_MODES,
     Report,
+    _effective_verification_mode,
+    _extract_ceo_decision,
     _field_value,
     _find_latest,
     _is_placeholder_value,
@@ -27,6 +41,7 @@ from .validate_handover import (
     _parse_plan_blueprint,
     _parse_scope_item,
     _plan_blueprint_mode,
+    _plan_verification_mode,
     _read,
     _section_text,
     _subheading_bullets,
@@ -65,9 +80,7 @@ def _default_approver(project_root: Path) -> str:
 
 def _project_root_hint(task_dir: Path) -> Path:
     for candidate in (task_dir, *task_dir.parents):
-        if (candidate / "AgentContext" / "WorkflowLock.toml").is_file() or (
-            candidate / ".git"
-        ).exists():
+        if (candidate / LOCK_PATH).is_file() or (candidate / ".git").exists():
             return candidate
     return task_dir
 
@@ -103,11 +116,12 @@ def _restore_files(snapshots: dict[Path, bytes | None]) -> None:
             if path.exists():
                 path.unlink()
         else:
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
 
 
 def _ordered_scope_from_plan(plan_text: str) -> tuple[list[str], list[str]]:
-    section = _section_text(plan_text, "6. File Scope")
+    section = _section_text(plan_text, "3. File Scope")
     writes = [
         parsed
         for value in _subheading_bullets(section, "Write Boundaries")
@@ -130,41 +144,14 @@ def _normalize_plan_version(value: str | None) -> str | None:
     return match.group(1)
 
 
-def _update_plan_for_approval(
-    plan_text: str,
-    *,
-    decision: str,
-    approver: str,
-    approval_time: str,
-) -> str:
-    updated = re.sub(
+def _update_plan_for_approval(plan_text: str) -> str:
+    return re.sub(
         r"(Status[:：][ \t]*)(?:DRAFT|IN_REVIEW|APPROVED)\b",
         r"\1APPROVED",
         plan_text,
         count=1,
         flags=re.IGNORECASE,
     )
-    updated = re.sub(
-        r"(Approved By[:：][ \t]*)([^/\n]*?)([ \t]*(?=/|\n|$))",
-        lambda m: f"{m.group(1)}{approver}" + (" " if m.group(3) else ""),
-        updated,
-        count=1,
-    )
-    updated = re.sub(
-        r"(Approved At[:：][ \t]*)([^\n]*)$",
-        lambda m: f"{m.group(1)}{approval_time}",
-        updated,
-        count=1,
-        flags=re.MULTILINE,
-    )
-    updated = re.sub(
-        r"(^##\s*14\.\s*Approval\b.*?^(?:-\s*)?Decision[:：][ \t]*)([^\n]*)",
-        lambda m: f"{m.group(1)}{decision}",
-        updated,
-        count=1,
-        flags=re.MULTILINE | re.DOTALL,
-    )
-    return updated
 
 
 def _render_approval_record(
@@ -173,6 +160,7 @@ def _render_approval_record(
     plan_ver: str,
     workflow_version: str,
     decision: str,
+    verification_mode: str,
     writes: list[str],
     forbidden: list[str],
     computer_use: str,
@@ -185,13 +173,14 @@ def _render_approval_record(
     write_lines = "\n".join(f"- {item}" for item in writes)
     forbidden_lines = "\n".join(f"- {item}" for item in forbidden)
     lines = [
-        "# APPROVAL RECORD — 批准记录（第 10.3 节）",
+        f"# APPROVAL RECORD — {task_id}",
         "",
-        "> 由 CEO 通过 `workflow-cli approve` 生成并锁定版本与边界；Worker 不得代写。",
+        "> 由 CEO 通过 `workflow-cli.py approve` 自动生成并锁定；Worker/Planner/Secretary/Watchdog 严禁代写。",
         "",
         f"Task ID / Approved Plan: {task_id} / v{plan_ver}",
         f"Workflow Version: {workflow_version}",
         f"Decision: {decision}",
+        f"Verification Mode: {verification_mode}",
         "Approved Write Boundaries:",
         write_lines,
         "Explicitly Forbidden:",
@@ -206,15 +195,6 @@ def _render_approval_record(
             f"Branch / Base Commit: {branch_base_commit}",
             f"Approver: {approver}",
             f"Approval Time: {approval_time}",
-            "",
-            "附：用户审核七问自查（第 10.1 节）",
-            "1. 目标被准确理解、无擅自加需求？",
-            "2. 方案符合现有架构、无多余抽象？",
-            "3. 写入边界足够小，Forbidden 覆盖依赖、公共接口、配置与资产？",
-            "4. 步骤顺序合理、无依赖未确认事实？",
-            "5. 验收标准能真正判断功能正确？",
-            "6. 风险与回滚充分、不影响未提交修改？",
-            "7. 有清晰暂停点与再请示情形？",
             "",
         ]
     )
@@ -232,22 +212,33 @@ def _emit_report(report: Report, *, as_json: bool, rolled_back: bool = False) ->
     print(report.render())
 
 
+def _modules_summary(writes: list[str]) -> str:
+    paths = [item.split(" ", 1)[1] for item in writes if " " in item]
+    if not paths:
+        return "-"
+    preview = ", ".join(paths[:3])
+    return preview + (" ..." if len(paths) > 3 else "")
+
+
 def approve_task(
     task_dir: Path,
     *,
     plan: str | None = None,
     conditions: str | None = None,
     approver: str | None = None,
+    watchdog_override: bool | None = None,
     force: bool = False,
     yes: bool = False,
     as_json: bool = False,
 ) -> int:
-    """Approve the latest Plan-vNN.md, generate ApprovalRecord.md, and run worker validation."""
+    """Approve the latest Plan-vNN.md, generate ApprovalRecord.md, update ProjectBoard.md, and validate for worker."""
     resolved_dir = task_dir.resolve()
     if not resolved_dir.is_dir():
         raise UsageError(f"任务目录不存在：{task_dir}")
     if classify_task_id(resolved_dir.name) is None:
-        raise UsageError(f"任务目录名非法：{resolved_dir.name}（应为 {TASK_ID_HINT} 或兼容旧格式 GD-YYYY-NNNN）")
+        raise UsageError(
+            f"任务目录名非法：{resolved_dir.name}（应为 {TASK_ID_HINT} 或兼容旧格式 GD-YYYY-NNNN）"
+        )
 
     latest_plan, _ = _find_latest(resolved_dir, PLAN_FILE_PATTERN)
     if latest_plan is None:
@@ -291,50 +282,63 @@ def approve_task(
     branch_base_commit = _normalize_value(
         _field_value(plan_text, "Base Commit") or ""
     )
+    branch_name = branch_base_commit.split("/", 1)[0].strip() if "/" in branch_base_commit else f"ai/{resolved_dir.name}"
+    level_match = TASK_LEVEL_FIELD_RE.search(plan_text)
+    task_level = f"L{level_match.group(1)}" if level_match else "L1"
+
+    plan_ver_mode = _plan_verification_mode(plan_text)
+    if watchdog_override is True:
+        verification_mode = "AI_WATCHDOG"
+    elif watchdog_override is False:
+        verification_mode = "MACHINE_GATE"
+    elif plan_ver_mode in VERIFICATION_MODES:
+        verification_mode = plan_ver_mode
+    else:
+        verification_mode = "AI_WATCHDOG" if task_level in {"L2", "L3"} else "MACHINE_GATE"
+
     bp_mode = _plan_blueprint_mode(plan_text)
     blueprint_line: str | None = None
     if bp_mode == "LOCKED":
-        bp_units, _ = _parse_plan_blueprint(plan_text)
+        bp_units, _, _ = _parse_plan_blueprint(plan_text)
         unit_list = ", ".join(unit["Unit"] for unit in bp_units)
         blueprint_line = f"LOCKED ({unit_list})"
 
     clean_conditions = conditions.strip() if conditions and conditions.strip() else "无"
     decision = "APPROVED WITH CONDITIONS" if clean_conditions != "无" else "APPROVED"
+    project_root = _project_root_hint(resolved_dir)
     final_approver = (
         approver.strip()
         if approver and approver.strip()
-        else _default_approver(_project_root_hint(resolved_dir))
+        else _default_approver(project_root)
     )
     approval_time = _now_display()
 
     summary = [
         f"=== 审批摘要：{resolved_dir.name} / v{latest_ver} ===",
-        f"Decision      : {decision}",
-        f"Approver      : {final_approver}",
-        f"Base Commit   : {branch_base_commit}",
-        f"Computer-Use  : {computer_use}",
-        f"Conditions    : {clean_conditions}",
+        f"Decision         : {decision}",
+        f"Verification Mode: {verification_mode}",
+        f"Approver         : {final_approver}",
+        f"Base Commit      : {branch_base_commit}",
+        f"Computer-Use     : {computer_use}",
+        f"Conditions       : {clean_conditions}",
         "Write Boundaries:",
         *[f"  - {item}" for item in writes],
         "Explicitly Forbidden:",
         *[f"  - {item}" for item in forbidden],
     ]
     if blueprint_line is not None:
-        summary.append(f"Core Blueprint: {blueprint_line}")
+        summary.append(f"Core Blueprint   : {blueprint_line}")
     _confirm_or_abort(summary, yes=yes, action_label="approve")
 
-    snapshots = _snapshot_files([latest_plan, approval_path])
-    updated_plan = _update_plan_for_approval(
-        plan_text,
-        decision=decision,
-        approver=final_approver,
-        approval_time=approval_time,
-    )
+    board_path = project_root / BOARD_RELPATH
+    snapshots = _snapshot_files([latest_plan, approval_path, board_path])
+    updated_plan = _update_plan_for_approval(plan_text)
     approval_content = _render_approval_record(
         task_id=resolved_dir.name,
         plan_ver=latest_ver,
         workflow_version=workflow_version,
         decision=decision,
+        verification_mode=verification_mode,
         writes=writes,
         forbidden=forbidden,
         computer_use=computer_use,
@@ -354,6 +358,18 @@ def approve_task(
         _emit_report(post_report, as_json=as_json, rolled_back=True)
         return 1
 
+    upsert_board_ticket(
+        project_root,
+        task_id=resolved_dir.name,
+        level=task_level,
+        status="EXECUTING",
+        branch=branch_name,
+        plan_version=f"v{latest_ver}",
+        modules=_modules_summary(writes),
+        summary=f"已批准 v{latest_ver}（{verification_mode}），施工中",
+    )
+    clear_board_attention(project_root, resolved_dir.name)
+
     if as_json:
         payload = json.loads(post_report.to_json())
         payload.update(
@@ -362,6 +378,7 @@ def approve_task(
                 "task_id": resolved_dir.name,
                 "plan_version": f"v{latest_ver}",
                 "decision": decision,
+                "verification_mode": verification_mode,
                 "approver": final_approver,
                 "approval_time": approval_time,
                 "approval_record": str(approval_path),
@@ -370,7 +387,10 @@ def approve_task(
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(post_report.render())
-        print(f"\n已批准 {resolved_dir.name} / v{latest_ver}（{decision}）并生成 ApprovalRecord.md")
+        print(
+            f"\n已批准 {resolved_dir.name} / v{latest_ver}（{decision} · {verification_mode}）"
+            "并生成 ApprovalRecord.md、刷新 ProjectBoard.md"
+        )
     return 0
 
 
@@ -409,7 +429,7 @@ def _update_acceptance_ac_table(
 ) -> tuple[str, list[tuple[str, str, str]]]:
     if not updates:
         return text, []
-    marker = "## Unplanned Change Review"
+    marker = "## Diff & Boundary Audit"
     if marker in text:
         head, tail = text.split(marker, 1)
         has_marker = True
@@ -491,6 +511,16 @@ def _upsert_signoff_section(
     return text.rstrip() + "\n\n" + section_block
 
 
+def _extract_violations_count(acceptance_text: str) -> int:
+    total = 0
+    for key in ("Boundary Violations", "Forbidden Hits"):
+        val = _normalize_value(_field_value(acceptance_text, key) or "0")
+        match = re.search(r"\d+", val)
+        if match:
+            total += int(match.group(0))
+    return total
+
+
 def accept_task(
     task_dir: Path,
     *,
@@ -502,35 +532,32 @@ def accept_task(
     yes: bool = False,
     as_json: bool = False,
 ) -> int:
-    """Record CEO final decision and manual AC outcomes in Acceptance.md, then run archive validation."""
+    """Record CEO final decision in Acceptance.md, run archive validation, and update ProjectBoard + Metrics."""
     resolved_dir = task_dir.resolve()
     if not resolved_dir.is_dir():
         raise UsageError(f"任务目录不存在：{task_dir}")
     if classify_task_id(resolved_dir.name) is None:
-        raise UsageError(f"任务目录名非法：{resolved_dir.name}（应为 {TASK_ID_HINT} 或兼容旧格式 GD-YYYY-NNNN）")
+        raise UsageError(
+            f"任务目录名非法：{resolved_dir.name}（应为 {TASK_ID_HINT} 或兼容旧格式 GD-YYYY-NNNN）"
+        )
 
     canonical_decision = _normalize_decision(decision)
     acceptance_path = resolved_dir / "Acceptance.md"
     if not acceptance_path.is_file():
-        raise UsageError(f"缺少 Acceptance.md（请先由 Watchdog 生成验收事实表）：{acceptance_path}")
+        raise UsageError(f"缺少 Acceptance.md（请先运行 workflow-cli.py verify）：{acceptance_path}")
 
     text = _read(acceptance_path)
-    existing_decision_match = re.search(
-        r"^(?:\*\*)?(?:用户决定|Decision)(?:\*\*)?[:：][ \t]*(.+?)[ \t]*$",
-        text,
-        re.MULTILINE,
-    )
-    if existing_decision_match is not None:
-        raw_existing = _normalize_value(existing_decision_match.group(1))
-        if (
-            "/" not in raw_existing
-            and not _is_placeholder_value(raw_existing)
-            and raw_existing.upper() in ACCEPTANCE_DECISIONS
-            and not force
-        ):
-            raise UsageError(
-                f"Acceptance.md 已有用户决定（{raw_existing}）；如需覆盖请传入 --force"
-            )
+    existing_decision = _extract_ceo_decision(text)
+    if (
+        existing_decision is not None
+        and "/" not in existing_decision
+        and not _is_placeholder_value(existing_decision)
+        and existing_decision.upper() in ACCEPTANCE_DECISIONS
+        and not force
+    ):
+        raise UsageError(
+            f"Acceptance.md 已有 CEO 决定（{existing_decision}）；如需覆盖请传入 --force"
+        )
 
     contracts, _, parse_errors = _parse_acceptance_contract(text)
     if parse_errors:
@@ -554,22 +581,23 @@ def accept_task(
         elif row["Class"] == "CEO_MANUAL_ACCEPTANCE":
             planned_updates[ac_id] = auto_result
 
-    watchdog_rec = _normalize_value(_field_value(text, "Watchdog 结论建议") or "")
+    machine_verdict = _normalize_value(_field_value(text, "Machine Gate Verdict") or "")
     clean_note = note.strip() if note and note.strip() else "无"
     signed_at = _now_display()
-    signer = _default_approver(_project_root_hint(resolved_dir))
+    project_root = _project_root_hint(resolved_dir)
+    signer = _default_approver(project_root)
 
     summary = [
         f"=== 终审验收摘要：{resolved_dir.name} ===",
-        f"Watchdog 建议 : {watchdog_rec or '未注明'}",
-        f"CEO 决定      : {canonical_decision}",
-        f"Signer        : {signer}",
-        f"Note          : {clean_note}",
+        f"Machine Verdict: {machine_verdict or '未注明'}",
+        f"CEO 决定       : {canonical_decision}",
+        f"Signer         : {signer}",
+        f"Note           : {clean_note}",
     ]
-    if watchdog_rec.upper() == "FAIL" and canonical_decision != "REJECT":
+    if machine_verdict.upper() == "FAIL" and canonical_decision != "REJECT":
         summary.insert(
             1,
-            "[WARNING] Watchdog 建议为 FAIL，请确认是否仍由 CEO 拍板签收！",
+            "[WARNING] Machine Gate Verdict 为 FAIL，请确认是否仍由 CEO 拍板签收！",
         )
     if planned_updates:
         summary.append("AC Result 变更：")
@@ -578,7 +606,10 @@ def accept_task(
             summary.append(f"  - {ac_id}: {old_res} -> {new_res}")
     _confirm_or_abort(summary, yes=yes, action_label="accept")
 
-    snapshots = _snapshot_files([acceptance_path])
+    board_path = project_root / BOARD_RELPATH
+    metrics_path = project_root / METRICS_RELPATH
+    snapshots = _snapshot_files([acceptance_path, board_path, metrics_path])
+
     updated = text
     if _field_value(updated, "Workflow Version") is None:
         updated = re.sub(
@@ -588,31 +619,6 @@ def accept_task(
             count=1,
             flags=re.MULTILINE,
         )
-
-    if existing_decision_match is not None:
-        updated = re.sub(
-            r"^((?:\*\*)?(?:用户决定|Decision)(?:\*\*)?[:：][ \t]*).+?$",
-            lambda m: f"{m.group(1)}{canonical_decision}",
-            updated,
-            count=1,
-            flags=re.MULTILINE,
-        )
-    else:
-        updated = updated.rstrip() + f"\n\n用户决定: {canonical_decision}\n"
-
-    followup_val = _field_value(updated, "后续动作")
-    if note and note.strip() and (followup_val is None or _is_placeholder_value(followup_val)):
-        if followup_val is not None:
-            updated = re.sub(
-                r"^(后续动作[:：][ \t]*).*$",
-                lambda m: f"{m.group(1)}{clean_note}",
-                updated,
-                count=1,
-                flags=re.MULTILINE,
-            )
-        else:
-            updated = updated.rstrip() + f"\n后续动作: {clean_note}\n"
-
     updated, changes = _update_acceptance_ac_table(updated, planned_updates)
     updated = _upsert_signoff_section(
         updated,
@@ -630,6 +636,72 @@ def accept_task(
         _emit_report(post_report, as_json=as_json, rolled_back=True)
         return 1
 
+    # Compute objective metrics and auto-update ProjectBoard + Workflow/Metrics.md
+    plan_path, _ = _find_latest(resolved_dir, PLAN_FILE_PATTERN)
+    exec_path, _ = _find_latest(resolved_dir, EXEC_REPORT_PATTERN)
+    if plan_path is not None:
+        plan_ver_num = int(PLAN_FILE_PATTERN.match(plan_path.name).group(1))  # type: ignore[union-attr]
+        plan_ver = f"v{plan_ver_num:02d}"
+        first_pass_approve = "YES" if plan_ver_num == 1 else "NO"
+        level_match = TASK_LEVEL_FIELD_RE.search(_read(plan_path))
+        task_level = f"L{level_match.group(1)}" if level_match else ("L0" if l0 else "L1")
+    else:
+        plan_ver = "L0-mini"
+        first_pass_approve = "N/A"
+        task_level = "L0"
+
+    if exec_path is not None:
+        attempt_num = int(EXEC_REPORT_PATTERN.match(exec_path.name).group(1))  # type: ignore[union-attr]
+        attempt_label = f"A0{attempt_num}"
+    else:
+        attempt_num = 0
+        attempt_label = "-"
+
+    accepted_ok = canonical_decision in {"ACCEPT", "ACCEPT WITH FOLLOW-UP"}
+    first_pass_worker = "YES" if (attempt_num == 1 and accepted_ok) else "NO"
+    violations = _extract_violations_count(updated)
+    ver_mode = _effective_verification_mode(resolved_dir, l0=l0)
+
+    if accepted_ok:
+        upsert_board_ticket(
+            project_root,
+            task_id=resolved_dir.name,
+            level=task_level,
+            status="ARCHIVED",
+            plan_version=plan_ver,
+            summary=f"{canonical_decision}: {clean_note}",
+        )
+        clear_board_attention(project_root, resolved_dir.name)
+    else:
+        upsert_board_ticket(
+            project_root,
+            task_id=resolved_dir.name,
+            level=task_level,
+            status="REJECTED",
+            plan_version=plan_ver,
+            summary=f"REJECT: {clean_note}",
+        )
+        upsert_board_attention(
+            project_root,
+            item="任务已驳回",
+            task_id=resolved_dir.name,
+            status="REJECTED",
+            prompt=f"驳回原因：{clean_note}",
+        )
+
+    append_metrics_row(
+        project_root,
+        task_id=resolved_dir.name,
+        level=task_level,
+        plan_version=plan_ver,
+        first_pass_approve=first_pass_approve,
+        attempt=attempt_label,
+        first_pass_worker=first_pass_worker,
+        violations=violations,
+        verification_mode="L0" if l0 else ver_mode,
+        decision=canonical_decision,
+    )
+
     if as_json:
         payload = json.loads(post_report.to_json())
         payload.update(
@@ -643,12 +715,16 @@ def accept_task(
                     {"ac": ac_id, "old": old, "new": new}
                     for ac_id, old, new in changes
                 ],
+                "metrics_recorded": True,
             }
         )
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(post_report.render())
-        print(f"\n已完成 {resolved_dir.name} 终审签收（{canonical_decision}），归档校验通过")
+        print(
+            f"\n已完成 {resolved_dir.name} 终审签收（{canonical_decision}），"
+            "已自动更新 ProjectBoard.md 与 Workflow/Metrics.md"
+        )
     return 0
 
 
@@ -658,6 +734,21 @@ def add_approve_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentP
     parser.add_argument("--plan", help="指定 Plan 版本（必须为最新版，如 v01）")
     parser.add_argument("--conditions", help="附加审批约束（传入则 Decision 为 APPROVED WITH CONDITIONS）")
     parser.add_argument("--approver", help="批准人（默认 git config user.name 或 CEO）")
+    wd_group = parser.add_mutually_exclusive_group()
+    wd_group.add_argument(
+        "--watchdog",
+        dest="watchdog_override",
+        action="store_true",
+        default=None,
+        help="强制开启 L2 独立 Watchdog 语义审计（AI_WATCHDOG）",
+    )
+    wd_group.add_argument(
+        "--no-watchdog",
+        dest="watchdog_override",
+        action="store_false",
+        default=None,
+        help="免除独立 Watchdog，仅走机器门禁（MACHINE_GATE）",
+    )
     parser.add_argument("--force", action="store_true", help="覆盖已有 ApprovalRecord 或已批准 Plan")
     parser.add_argument("--yes", action="store_true", help="跳过交互确认直接写入")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
@@ -670,6 +761,7 @@ def run_approve_args(args: argparse.Namespace) -> int:
         plan=args.plan,
         conditions=args.conditions,
         approver=args.approver,
+        watchdog_override=args.watchdog_override,
         force=bool(args.force),
         yes=bool(args.yes),
         as_json=bool(args.json),

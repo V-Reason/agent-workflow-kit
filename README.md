@@ -1,6 +1,8 @@
-# Agent Workflow Kit v4.1
+# Agent Workflow Kit v5.0
 
-面向小型研发团队的本地 AI 协作工作流：CEO 掌管需求、批准与最终验收；Secretary、Planner、Worker、Watchdog 四个角色权责正交。v4.x 的重点是**一键创建/装配**、**声明式 Project Profile** 与 **CLI 签批门禁**。
+面向小型研发团队的本地 AI 协作工作流底座：CEO 掌管需求、批准（`approve`）与终审签收（`accept`）；Secretary、Planner、Worker、Watchdog 四角色权责正交。
+
+**v5.0 核心升级**：建立 **「顶层四域物理分层 + 域内文档严格正交」** 架构，默认 **Agent-First 零拷贝直读**，新增 **0-Token 机器门禁 `verify`** 与 **CLI 自动台账/指标记账**，将常规明确 L1 任务的 AI 会话从 5–6 次压缩至 **`Planner` + `Worker` 仅 2 次**。
 
 ## 一键开始
 
@@ -10,7 +12,7 @@
 python scripts/workflow-cli.py
 ```
 
-无参数进入极简交互 REPL（支持 `/help`、`/project`、补全提示及 `/wizard` 引导），也可直接使用子命令。所有装配文件都进入目标项目，不修改用户全局技能目录。
+无参数进入极简交互 REPL（支持 `/help`、`/project`、`Tab` 补全及 `/wizard` 引导），也可直接使用子命令。所有装配文件均进入目标项目，不修改用户全局技能目录。
 
 非交互示例：
 
@@ -27,105 +29,81 @@ python scripts/workflow-cli.py create ../my-python \
 python scripts/workflow-cli.py attach ../existing-python \
   --layers core,generic,python --yes
 
-# 现有 Unity 项目；不注入示例 gameplay 代码
+# 现有 Unity 项目（新建 Unity 空工程仍由 Unity Hub 完成）
 python scripts/workflow-cli.py attach ../my-game \
   --layers core,generic,unity2d --yes
 ```
 
-新建 Unity 工程仍由 Unity Hub 完成。随后对空工程运行 `create --layers core,generic,unity2d,unity2d-starter`，或使用向导的 Unity 选项；v4.0 不伪造 `ProjectSettings`。
+## v5.0 四域物理目录
 
-## 装配后
+装配后目标项目具备清晰、无重叠的四域结构：
 
-目标项目会得到：
+```text
+AGENTS.md                          # ≤100 行去厂商化常驻宪法 + 技术栈编码规范托管块
+AgentContext/
+  ProjectBoard.md                  # 【1. 全局调度域】唯一动态台账（CLI 自动维护）
+  Workflow/                        # 【2. 治理与度量域】WorkflowProfile/Lock · RoleModelPolicy · Metrics
+  Knowledge/                       # 【3. 静态知识域】Architecture · ModuleMap · BuildAndTest · Dependencies · DecisionLog · KnownIssues
+  Tasks/                           # 【4. 单任务事务域】Templates/ · tsk-NN/
+scripts/workflow-cli.py            # 统一 CLI（含 scripts/workflow_kit/）
+.agents/skills/                    # 7 个正交技能（4 核心角色 + 3 规划期只读顾问）
+```
 
-- `AGENTS.md` 内可安全更新的 v4.0 托管规则块。
-- `AgentContext/WorkflowProfile.toml`：项目名、ordered layers 和参数。
-- `AgentContext/WorkflowLock.toml`：版本、Profile 哈希、文件所有权和 SHA-256。
-- `AgentContext/` 通用上下文、项目看板和 v4.0 任务凭证。
-- `scripts/workflow-cli.py`（含 `scripts/workflow_kit/` 内部模块）。
-- `.agents/skills/` 下的 8 个角色技能。
+## 标准任务工作流（Agent-First 零拷贝）
 
-日常命令：
+```bash
+# 1. 新建任务（自动预填 Base Commit 并登记 ProjectBoard.md）
+python scripts/workflow-cli.py new-task . --title "实现核心模块"
+
+# 2. Planner 直读仓库产出 0+6 章 Plan-v01.md（默认 CONTRACT_ONLY），自检：
+python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for planner
+
+# 3. CEO 审批锁定（可选 --watchdog / --no-watchdog 覆盖验证模式）
+python scripts/workflow-cli.py approve AgentContext/Tasks/tsk-01
+
+# 4. Worker 严守最小读取白名单施工并产出 4 章 ExecutionReport-A01.md，随后运行 0-Token 机器门禁：
+python scripts/workflow-cli.py verify AgentContext/Tasks/tsk-01
+
+# 5. L1（MACHINE_GATE）verify 全绿后由 CEO 直接终审签收（自动刷 ProjectBoard 与 Workflow/Metrics.md）：
+#    L2（AI_WATCHDOG）先唤醒独立 Watchdog 完成 1-2 回合只读语义审计，再执行 accept：
+python scripts/workflow-cli.py accept AgentContext/Tasks/tsk-01 --decision ACCEPT --note "验收通过"
+```
+
+> 偶发需要拖拽至网页端 Chat 大脑时，按需导出（自动附带 `AGENTS.md`、角色 `SKILL.md` 与 `Knowledge/`）：
+> `python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01 --chat --role planner --files src/app/example.py`
+
+## 日常运维与升级
 
 ```bash
 python scripts/workflow-cli.py status .
 python scripts/workflow-cli.py doctor .
-python scripts/workflow-cli.py sync . --from <agent-workflow-kit-root> --check
+python scripts/workflow-cli.py sync . --from <agent-workflow-kit-root> --check --diff
 python scripts/workflow-cli.py sync . --from <agent-workflow-kit-root> --apply
-python scripts/workflow-cli.py backup .
 python scripts/workflow-cli.py reinstall . --from <agent-workflow-kit-root> --backup
-python scripts/workflow-cli.py remove . --backup
+python scripts/workflow-cli.py backup .
+python scripts/workflow-cli.py remove . --keep-context --backup
 ```
 
-`status` 和 `doctor` 只读。`sync --check` 零写入；`sync --apply` 只更新未被用户改动的托管内容。用户已修改的托管文件会阻断同步并生成 `AgentContext/WorkflowConflicts.md`；需要强制重建工具链或从旧版清理重装时可使用 `reinstall`（默认不覆盖业务代码，可用 `--backup` 先备份）；如需卸载可使用 `remove`（支持 `--keep-context` 保留台账与任务文档）。上述操作均可在无参数 REPL 中通过 `/wizard`、`/sync`、`/reinstall`、`/backup`、`/remove` 交互执行。
+从 v4.x 升级至 v5.0 请运行 `reinstall --backup` 并查阅 [docs/MigrationV4ToV5.md](docs/MigrationV4ToV5.md)。
 
 ## 声明式 Profile
 
-内置 layer：
-
 | Layer | 用途 |
 | --- | --- |
-| `core` | 工作流规则、脚本、技能、任务模板、通用上下文 |
-| `generic` | 语言无关通用项目骨架 |
-| `python` | 现有 Python 项目适配 |
-| `python-starter` | 可选 Python 四层 starter |
-| `unity2d` | 现有 Unity 项目适配和静态审计 |
+| `core` | v5.0 四域工作流底座、脚本、7 技能、精简任务模板与知识库骨架 |
+| `generic` | 语言无关项目 README 与基础校验 |
+| `python` | 现有 Python 项目编码约束（并入 `AGENTS.md`）与 `Knowledge/BuildAndTest.md` 门禁 |
+| `python-starter` | 可选 Python 四层 starter（`tsk-NN` 示例） |
+| `unity2d` | 现有 Unity 项目 C# 约束（并入 `AGENTS.md`）、7 技能静态审计与受保护包配置 |
 | `unity2d-starter` | Unity Hub 空项目上的最小 asmdef/组合根示例 |
 
-Profile 使用 TOML 声明，不允许执行 profile 自带代码。团队可以新增 layer，或通过 `--profile-root` 从外部目录加载：
-
-```bash
-python scripts/workflow-cli.py profile list
-python scripts/workflow-cli.py profile init ./profiles/team-stack --id team-stack
-python scripts/workflow-cli.py profile validate ./profiles/team-stack
-```
-
-详细 schema、合并策略和示例见 [docs/ProjectProfiles.md](docs/ProjectProfiles.md)。
-
-## 安全边界
-
-- 默认只写项目文件并做离线自检；Git 初始化和 `uv sync` 需要显式选择。
-- 现有业务文件和受保护配置不静默覆盖；Unity `Packages/manifest.json` 的缺失依赖需要 `--accept-protected`。
-- 拒绝路径穿越、符号链接逃逸、敏感文件、损坏托管标记和不可判定冲突。
-- Git commit、merge、push、tag、reset 仍须 CEO 明确授权；套件不默认联网、不 push。
-- Unity Editor、游戏、Inspector、Test Runner 与最终视觉观察默认由 CEO 执行。
-
-## 任务工作流
-
-```bash
-python scripts/workflow-cli.py new-task . --title "实现核心模块"
-python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01 --files src/app/example.py
-python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for planner
-python scripts/workflow-cli.py approve AgentContext/Tasks/tsk-01
-python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for worker
-python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for watchdog
-python scripts/workflow-cli.py accept AgentContext/Tasks/tsk-01 --decision ACCEPT --note "验收通过"
-python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for archive
-```
-
-任务凭证遵循 `Workflow Version: v4.0`，并记录 Project Profile layer 版本与 Profile Hash；Watchdog/archive 会把任务哈希与项目锁文件比对。旧 `GD-YYYY-NNNN` 目录保持兼容（校验时提示 WARN）；v3.1 迁移见 [docs/MigrationV3.1ToV4.0.md](docs/MigrationV3.1ToV4.0.md)，v4.0 到 v4.1 迁移见 [docs/MigrationV4.0ToV4.1.md](docs/MigrationV4.0ToV4.1.md)。
-
-## 目录
-
-| 路径 | 作用 |
-| --- | --- |
-| `AGENTS.md` | v4.0 工作流宪法、角色、状态机、路由和红线 |
-| `docs/DesignCharter.md` | 设计与需求总纲 |
-| `docs/Usage.md` | 创建、装配、任务、验收和同步手册 |
-| `docs/ProjectProfiles.md` | 声明式 Profile 规范 |
-| `scripts/workflow-cli.py` | 统一 CLI（创建、装配、自检、同步、stage、validate 与 REPL） |
-| `scripts/workflow_kit/` | 装配运行时、FeedDrop 与交接校验模块 |
-| `profiles/` | 内置可组合 layer 及托管块/seed 资源 |
-| `skills/` | 8 个正交角色技能 |
-| `templates/` | Python 与 Unity starter 的业务骨架资源 |
+详细 schema 与扩展规范见 [docs/ProjectProfiles.md](docs/ProjectProfiles.md)，完整操作手册见 [docs/Usage.md](docs/Usage.md)，架构总纲见 [docs/DesignCharter.md](docs/DesignCharter.md)。
 
 ## 验证
 
 ```bash
 python -m unittest discover -s tests -v
 ```
-
-结构校验不能替代编译、测试、Unity 审计和 CEO 验收。
 
 ## License
 

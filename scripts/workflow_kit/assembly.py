@@ -11,6 +11,8 @@ from typing import Any
 from . import KIT_VERSION, WORKFLOW_VERSION
 from .errors import UsageError
 from .lockfile import (
+    CONFLICTS_PATH,
+    LEGACY_V4_CONFLICTS_PATH,
     LOCK_PATH,
     PROFILE_PATH,
     ManagedFileRecord,
@@ -299,7 +301,7 @@ def _unified_diff(relative: str, before: bytes | None, after: bytes | None) -> s
 def _workflow_gitignore_fragment(layer_ids: tuple[str, ...] | list[str]) -> str:
     """Build .gitignore rules to untrack AI workflow artifacts when requested."""
     lines = [
-        "# Agent Workflow Kit v4.0：由装配选项关闭 Git 追踪 AI 工作流相关文件",
+        f"# Agent Workflow Kit {WORKFLOW_VERSION}：由装配选项关闭 Git 追踪 AI 工作流相关文件",
         "/AGENTS.md",
         "/AgentContext/",
         "/.agents/skills/",
@@ -358,7 +360,7 @@ def _unity_git_lfs_fragment() -> str:
         "*.zip",
         "*.7z",
     )
-    lines = ["# Agent Workflow Kit v4.0：Unity 二进制资产 Git LFS 规则"]
+    lines = [f"# Agent Workflow Kit {WORKFLOW_VERSION}：Unity 二进制资产 Git LFS 规则"]
     lines.extend(f"{pattern} filter=lfs diff=lfs merge=lfs -text" for pattern in patterns)
     return "\n".join(lines) + "\n"
 
@@ -842,7 +844,8 @@ def assemble_project(
                     set_current(old_record.path, updated_text.encode("utf-8"))
 
     if mode == "reinstall":
-        mark_deleted("AgentContext/WorkflowConflicts.md")
+        mark_deleted(CONFLICTS_PATH)
+        mark_deleted(LEGACY_V4_CONFLICTS_PATH)
 
     for profile in layers:
         for required in profile.required_paths:
@@ -1001,7 +1004,7 @@ def assemble_project(
 
 def write_conflict_report(result: AssemblyResult) -> Path:
     result.project.mkdir(parents=True, exist_ok=True)
-    path = result.project / "AgentContext" / "WorkflowConflicts.md"
+    path = result.project / CONFLICTS_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_conflict_report(result), encoding="utf-8")
     return path

@@ -1,4 +1,4 @@
-"""Tests for approve/accept signoff commands and Core Code Blueprint validation."""
+"""Tests for v5.0 approve/accept signoff, watchdog override, auto-ledger, and Core Code Blueprint."""
 
 from __future__ import annotations
 
@@ -50,79 +50,73 @@ def _plan_text(
     base_commit: str,
     version: str = "01",
     status: str = "DRAFT",
-    blueprint: str = "NONE",
+    task_level: str = "L1",
+    verification_mode: str = "MACHINE_GATE",
+    blueprint: str = "CONTRACT_ONLY",
     include_blueprint_section: bool = False,
     blueprint_target: str = "src/core/kernel.py",
+    blueprint_extra_lines: int = 0,
     include_ceo_ac: bool = True,
+    include_gui_ac: bool = False,
 ) -> str:
-    ac_rows = [
-        "| AC-01 | WORKER_AUTOMATABLE | WORKER | 测试通过 | TEST_RESULT+LOG |",
-    ]
-    tp_rows = [
-        "| AC-01 | python -m unittest | . | exit 0 |",
+    rows = [
+        f"| AC-01 | WORKER_AUTOMATABLE | WORKER | `{sys.executable} -c \"print('ok')\"` | exit 0 |",
     ]
     if include_ceo_ac:
-        ac_rows.append(
-            "| AC-02 | CEO_MANUAL_ACCEPTANCE | CEO | 人工确认输出 | OBSERVATION |"
-        )
-        tp_rows.append("| AC-02 | 检查输出 | 终端 | 符合预期 |")
+        rows.append("| AC-02 | CEO_MANUAL_ACCEPTANCE | CEO | MANUAL: 人工确认输出 | 符合预期 |")
+    if include_gui_ac:
+        rows.append("| AC-03 | UNITY_GUI_REQUIRED | CEO | MANUAL: 场景检查 | 正常 |")
 
     bp_section = ""
     if include_blueprint_section:
+        pad = "\n".join(f"# line {i}" for i in range(blueprint_extra_lines))
+        pad_block = f"\n{pad}" if pad else ""
         bp_section = (
-            "\n### 5.4 Core Code Blueprint\n"
+            "\n### Core Code Blueprint\n"
             "| Unit | Target Path | Locked Elements |\n"
             "| --- | --- | --- |\n"
             f"| BP-01 | `{blueprint_target}` | 核心数学内核函数 |\n\n"
             f"#### BP-01 `{blueprint_target}`\n"
             "```python\n"
             "def kernel(x: float) -> float:\n"
-            "    return x * 2.0\n"
+            f"    return x * 2.0{pad_block}\n"
             "```\n"
         )
 
     return (
-        f"# AI ENGINEERING TASK SPECIFICATION\n\n"
+        f"# PLAN — {task_id} (v{version})\n\n"
         f"## 0. Metadata\n"
-        f"Task ID: {task_id} / Plan Version: v{version} / Status: {status}\n"
-        f"Workflow Version: v4.0\n"
-        f"Project Profile: {profile}\n"
-        f"Profile Hash: {profile_hash}\n"
-        f"Task Level: L1 / Risk Level: R1\n"
-        f"Branch / Base Commit: main / {base_commit}\n"
-        f"Computer-Use Authorization: NONE\n"
-        f"Core Code Blueprint: {blueprint}\n"
-        f"Created At: 2026-12-08 15:00 +08:00 / Approved By: <留空> / Approved At: <留空>\n\n"
-        f"## 1. Objective\n实现核心计算模块。\n\n"
-        f"## 2. Non-goals\n- 不重构旧 CLI。\n\n"
-        f"## 3. Current State\n- VERIFIED：已有目录。\n\n"
-        f"## 4. Constraints\n- 保持接口兼容。\n\n"
-        f"## 5. Proposed Design\n核心逻辑独立封装。\n{bp_section}\n"
-        f"## 6. File Scope\n"
+        f"- Task ID: {task_id} / Plan Version: v{version} / Status: {status}\n"
+        f"- Workflow Version: v5.0\n"
+        f"- Project Profile: {profile}\n"
+        f"- Profile Hash: {profile_hash}\n"
+        f"- Task Level: {task_level} / Risk Level: R1\n"
+        f"- Branch / Base Commit: main / {base_commit}\n"
+        f"- Verification Mode: {verification_mode}\n"
+        f"- Computer-Use Authorization: NONE\n"
+        f"- Core Code Blueprint: {blueprint}\n"
+        f"- Execution Attempt Cap: A01-A03\n"
+        f"- Created At: 2026-12-08 15:00 +08:00\n\n"
+        f"## 1. Objective & Non-goals\n"
+        f"### Objective\n- 实现核心计算模块。\n"
+        f"### Non-goals\n- 不重构旧 CLI。\n\n"
+        f"## 2. Proposed Design\n- VERIFIED：已有目录；接口契约独立封装。\n{bp_section}\n"
+        f"## 3. File Scope\n"
         f"### Write Boundaries\n"
         f"- CREATE `src/core/**`\n"
         f"- MODIFY `src/app/**`\n"
         f"### Forbidden\n"
         f"- `pyproject.toml`\n"
-        f"### Read Policy\n"
-        f"- REPO_READ_ONLY_EXCEPT_SENSITIVE\n"
         f"### Protected Changes\n"
         f"- 禁止未授权修改依赖与公共接口\n\n"
-        f"## 7. Execution Steps\n1. 实现核心并测试。\n\n"
-        f"## 8. Engineering Rules\n不删断言。\n\n"
-        f"## 9. Acceptance Criteria\n"
-        f"| AC | Class | Executor | Criterion | Primary Evidence |\n"
+        f"## 4. Execution Steps\n"
+        f"| # | Target | Action | Check |\n| --- | --- | --- | --- |\n"
+        f"| 1 | `src/core/kernel.py` | 落盘并测试 | exit 0 |\n\n"
+        f"## 5. Acceptance & Gate Matrix\n"
+        f"| AC | Class | Executor | Gate Command / Criterion | Expected |\n"
         f"| --- | --- | --- | --- | --- |\n"
-        + "\n".join(ac_rows)
-        + "\n\n## 10. Test Plan\n"
-        "| AC | Command / Action | CWD | Expected |\n"
-        "| --- | --- | --- | --- |\n"
-        + "\n".join(tp_rows)
-        + "\n\n## 11. Risks\n低风险。\n\n"
-        "## 12. Rollback\ngit checkout -- src/\n\n"
-        "## 13. Open Questions\n无。\n\n"
-        "## 14. Approval\n"
-        "- Decision: PENDING\n"
+        + "\n".join(rows)
+        + "\n\n## 6. Risks & Rollback\n- 回滚：基于 Base Commit 撤销。\n"
     )
 
 
@@ -132,85 +126,98 @@ def _exec_report_text(
     plan_ver: str = "v01",
     include_blueprint: bool = False,
     fidelity: str = "VERBATIM",
+    include_ceo_ac: bool = True,
+    include_gui_ac: bool = False,
 ) -> str:
+    rows = ["| AC-01 | `python -c \"print('ok')\"` | 0 | PASS | ok |"]
+    if include_ceo_ac:
+        rows.append("| AC-02 | MANUAL | - | MANUAL | 待 CEO 确认 |")
+    if include_gui_ac:
+        rows.append("| AC-03 | MANUAL | - | MANUAL | 待 CEO 检查 |")
     bp = ""
     if include_blueprint:
         bp = (
-            "\n## Blueprint Fidelity\n"
+            "\n### Blueprint Fidelity\n"
             "| Unit | Target Path | Fidelity | Notes |\n"
             "| --- | --- | --- | --- |\n"
             f"| BP-01 | `src/core/kernel.py` | {fidelity} | 原样落盘 |\n"
         )
     return (
-        f"# EXECUTION REPORT\n\n"
+        f"# EXECUTION REPORT — {task_id} (A01)\n\n"
         f"Task ID: {task_id} / Plan Version: {plan_ver} / Attempt: A01\n"
-        f"Workflow Version: v4.0\n\n"
-        f"## 1. Preflight\n"
-        f"Planned Writes:\n- CREATE `src/core/kernel.py`\n\n"
-        f"## 2. Actual Changes\n- Created: `src/core/kernel.py`\n\n"
-        f"## 3. Step Results\n| # | 步骤 | 结果 | 证据 |\n| --- | --- | --- | --- |\n| 1 | 落盘 | PASS | TEST_RESULT |\n\n"
-        f"## 4. Commands\n| 命令 | 工作目录 | 工具版本 | 退出码 | 日志位置 |\n| --- | --- | --- | --- | --- |\n| unittest | . | 3.13 | 0 | log |\n\n"
-        f"Computer-Use Used: NO\nComputer-Use Authorization: NONE\n"
-        f"Necessity: NOT APPLICABLE\nScope: NOT APPLICABLE\nResult: NOT APPLICABLE\n\n"
-        f"## 5. AC Mapping\n"
-        f"| AC | Result | Evidence Type | Evidence |\n"
-        f"| --- | --- | --- | --- |\n"
-        f"| AC-01 | PASS | TEST_RESULT+LOG | unittest ok |\n"
-        f"| AC-02 | NOT RUN | OBSERVATION | 待 CEO 确认 |\n\n"
-        f"## 6. Tests\n"
-        f"- Visual Purpose: 验证 CLI 输出格式\n"
-        f"- Visual Scenario: 运行示例命令\n"
-        f"- Visual Expected: 输出完整表格\n\n"
-        f"## 7. Usage\n1000\n\n## 8. Deviations\nnone\n\n## 9. Remaining Issues\nnone\n\n"
-        f"## 10. Rollback\nrm src/core/kernel.py\n\n"
-        f"## 11. Conclusion\nConclusion: PASS\n"
-        f"{bp}"
+        f"Workflow Version: v5.0\n"
+        f"Conclusion: PASS\n\n"
+        f"## 1. Preflight & Actual Changes\n"
+        f"- Preflight: APPROVED {plan_ver} 已核对\n"
+        f"- Planned Writes:\n  - CREATE `src/core/kernel.py`\n"
+        f"- Actual Changes:\n  - Created: `src/core/kernel.py`\n"
+        f"- Computer-Use Used: NO\n"
+        f"- Computer-Use Authorization: NONE\n\n"
+        f"## 2. Gate & AC Evidence\n"
+        f"| AC | Command | Exit Code | Result | Key Output / Evidence |\n"
+        f"| --- | --- | --- | --- | --- |\n"
+        + "\n".join(rows)
+        + f"\n{bp}\n"
+        f"## 3. Deviations & Remaining Issues\n- none\n\n"
+        f"## 4. Rollback\n- rm src/core/kernel.py\n"
     )
 
 
 def _acceptance_text(
     task_id: str,
     *,
-    watchdog_rec: str = "PASS",
-    decision_line: str = "ACCEPT / ACCEPT WITH FOLLOW-UP / REJECT",
+    verification_mode: str = "MACHINE_GATE",
+    semantic_status: str = "NOT REQUIRED (MACHINE_GATE)",
     include_blueprint_review: bool = False,
     bp_decision: str = "INTACT",
-    bp_evidence: str = "DIFF + TEST_RESULT",
-    include_gui_row: bool = False,
+    include_ceo_ac: bool = True,
+    include_gui_ac: bool = False,
 ) -> str:
-    gui_row = (
-        "| AC-03 | UNITY_GUI_REQUIRED | CEO | 场景检查 | NOT RUN | OBSERVATION |\n"
-        if include_gui_row
-        else ""
-    )
+    rows = ["| AC-01 | WORKER_AUTOMATABLE | WORKER | `python` | 0 | PASS | exit 0 |"]
+    if include_ceo_ac:
+        rows.append("| AC-02 | CEO_MANUAL_ACCEPTANCE | CEO | MANUAL | - | MANUAL | 待 CEO 签收 |")
+    if include_gui_ac:
+        rows.append("| AC-03 | UNITY_GUI_REQUIRED | CEO | MANUAL | - | MANUAL | 待 GUI 核验 |")
     bp = ""
     if include_blueprint_review:
         bp = (
-            "\n## Blueprint Fidelity Review\n"
+            "\n### Blueprint Fidelity Review\n"
             "| Unit | Decision | Evidence |\n"
             "| --- | --- | --- |\n"
-            f"| BP-01 | {bp_decision} | {bp_evidence} |\n"
+            f"| BP-01 | {bp_decision} | DIFF + TEST_RESULT |\n"
         )
     return (
         f"# ACCEPTANCE — {task_id}\n\n"
-        f"Task ID: {task_id} / 验收人: Watchdog / 时间: 2026-12-08 16:00 +08:00\n"
-        f"Workflow Version: v4.0\n\n"
-        f"| AC | Class | Executor | Expected | Result | Primary Evidence |\n"
-        f"| --- | --- | --- | --- | --- | --- |\n"
-        f"| AC-01 | WORKER_AUTOMATABLE | WORKER | 测试通过 | PASS | TEST_RESULT+LOG |\n"
-        f"| AC-02 | CEO_MANUAL_ACCEPTANCE | CEO | 人工确认输出 | NOT RUN | OBSERVATION |\n"
-        f"{gui_row}\n"
-        f"Visual Purpose: 验证 CLI 输出格式\n"
-        f"Visual Scenario: 运行示例命令\n"
-        f"Visual Expected: 输出完整表格\n\n"
-        f"## Unplanned Change Review\n"
-        f"| Path | Decision | Reason |\n"
-        f"| --- | --- | --- |\n"
-        f"| none | NOT APPLICABLE | 无边界内未计划改动 |\n\n"
-        f"Watchdog 结论建议: {watchdog_rec}\n"
-        f"用户决定: {decision_line}\n"
-        f"后续动作: <待填写>\n"
-        f"{bp}"
+        f"Task ID: {task_id} / Plan Version: v01 / Workflow Version: v5.0\n"
+        f"Verification Mode: {verification_mode}\n"
+        f"Verified At: 2026-12-08T16:00:00+08:00\n"
+        f"Base Commit: abc1234\n\n"
+        f"## Machine Gate Results\n\n"
+        f"| AC | Class | Executor | Command | Exit Code | Result | Output Summary |\n"
+        f"| --- | --- | --- | --- | --- | --- | --- |\n"
+        + "\n".join(rows)
+        + "\n\n## Diff & Boundary Audit\n\n"
+        "- Base Commit: abc1234\n"
+        "- Changed Business Files: 1\n"
+        "- Boundary Violations: 0\n"
+        "- Forbidden Hits: 0\n\n"
+        "### Unplanned Change Review\n\n"
+        "| Path | Decision | Reason |\n"
+        "| --- | --- | --- |\n"
+        "| none | NOT APPLICABLE | 无边界内未计划改动 |\n\n"
+        "Machine Gate Verdict: PASS\n\n"
+        "## Semantic Audit (L2 Watchdog)\n\n"
+        f"- Status: {semantic_status}\n"
+        "- Auditor: Watchdog\n"
+        "- Blueprint Fidelity: BP-01 INTACT\n"
+        "- Test Integrity: OK\n"
+        "- Runtime & Lifecycle Risks: none\n"
+        f"{bp}\n"
+        "## CEO Final Sign-off\n\n"
+        "- Decision: PENDING\n"
+        "- Signed At: <待填写>\n"
+        "- Signer: <待填写>\n"
+        "- Note: <待填写>\n"
     )
 
 
@@ -229,15 +236,11 @@ class SignoffAndBlueprintTests(unittest.TestCase):
         new_res = _run_cli("new-task", str(project), "--title", "Core kernel", "--json")
         self.assertEqual(new_res.returncode, 0, new_res.stdout + new_res.stderr)
         task_dir = Path(json.loads(new_res.stdout)["task_dir"])
-
-        stage_res = _run_cli("stage", str(task_dir), "--json")
-        self.assertEqual(stage_res.returncode, 0, stage_res.stdout + stage_res.stderr)
         identity = vh._load_profile_identity(task_dir)
         assert identity is not None
-        profile, profile_hash = identity
-        return tmp, project, task_dir, base_commit, profile, profile_hash
+        return tmp, project, task_dir, base_commit, identity[0], identity[1]
 
-    def test_approve_and_accept_full_lifecycle_with_blueprint(self) -> None:
+    def test_approve_watchdog_override_verify_and_accept_updates_board_and_metrics(self) -> None:
         tmp, project, task_dir, base_commit, profile, profile_hash = self._setup_project()
         self.addCleanup(tmp.cleanup)
 
@@ -248,6 +251,7 @@ class SignoffAndBlueprintTests(unittest.TestCase):
                 profile=profile,
                 profile_hash=profile_hash,
                 base_commit=base_commit,
+                verification_mode="MACHINE_GATE",
                 blueprint="LOCKED",
                 include_blueprint_section=True,
             ),
@@ -259,12 +263,13 @@ class SignoffAndBlueprintTests(unittest.TestCase):
         self.assertEqual(no_yes.returncode, 2)
         self.assertFalse((task_dir / "ApprovalRecord.md").exists())
 
-        # Approve with conditions
+        # Override MACHINE_GATE -> AI_WATCHDOG via --watchdog
         app_res = _run_cli(
             "approve",
             str(task_dir),
             "--conditions",
             "仅限单线程测试",
+            "--watchdog",
             "--yes",
             "--json",
         )
@@ -272,30 +277,42 @@ class SignoffAndBlueprintTests(unittest.TestCase):
         app_payload = json.loads(app_res.stdout)
         self.assertTrue(app_payload["ok"])
         self.assertEqual(app_payload["decision"], "APPROVED WITH CONDITIONS")
-        self.assertEqual(app_payload["approver"], "Test CEO")
+        self.assertEqual(app_payload["verification_mode"], "AI_WATCHDOG")
 
         approval_text = (task_dir / "ApprovalRecord.md").read_text(encoding="utf-8")
+        self.assertIn("Verification Mode: AI_WATCHDOG", approval_text)
         self.assertIn("Core Code Blueprint: LOCKED (BP-01)", approval_text)
-        self.assertIn("Status: APPROVED", plan_path.read_text(encoding="utf-8"))
 
-        # Simulate worker landing file inside CREATE boundary
+        board_exec = (project / "AgentContext" / "ProjectBoard.md").read_text(encoding="utf-8")
+        self.assertIn("| tsk-01 | L1 | EXECUTING |", board_exec)
+
+        # Worker lands file & report
         kernel = project / "src" / "core" / "kernel.py"
         kernel.parent.mkdir(parents=True, exist_ok=True)
         kernel.write_text("def kernel(x: float) -> float:\n    return x * 2.0\n", encoding="utf-8")
-
         (task_dir / "ExecutionReport-A01.md").write_text(
             _exec_report_text("tsk-01", include_blueprint=True),
             encoding="utf-8",
         )
-        wd_res = _run_cli("validate", str(task_dir), "--for", "watchdog", "--json")
-        self.assertEqual(wd_res.returncode, 0, wd_res.stdout + wd_res.stderr)
 
-        (task_dir / "Acceptance.md").write_text(
-            _acceptance_text("tsk-01", include_blueprint_review=True),
-            encoding="utf-8",
+        # Run verify -> writes PENDING_WATCHDOG + Blueprint Fidelity Review skeleton
+        ver_res = _run_cli("verify", str(task_dir), "--json")
+        self.assertEqual(ver_res.returncode, 0, ver_res.stdout + ver_res.stderr)
+        acc_path = task_dir / "Acceptance.md"
+        acc_draft = acc_path.read_text(encoding="utf-8")
+        self.assertIn("Status: PENDING_WATCHDOG", acc_draft)
+        self.assertIn("### Blueprint Fidelity Review", acc_draft)
+
+        # Simulate L2 Watchdog completing semantic audit
+        acc_audited = acc_draft.replace(
+            "- Status: PENDING_WATCHDOG", "- Status: PASS"
+        ).replace(
+            "| BP-01 | <INTACT / COSMETIC_ONLY / VIOLATION> | <DIFF + TEST_RESULT> |",
+            "| BP-01 | INTACT | DIFF + TEST_RESULT |",
         )
+        acc_path.write_text(acc_audited, encoding="utf-8")
 
-        # accept with ACCEPT_WITH_FOLLOW_UP and explicit --note
+        # CEO accept -> archives board & logs objective metrics
         acc_res = _run_cli(
             "accept",
             str(task_dir),
@@ -310,171 +327,14 @@ class SignoffAndBlueprintTests(unittest.TestCase):
         acc_payload = json.loads(acc_res.stdout)
         self.assertTrue(acc_payload["ok"])
         self.assertEqual(acc_payload["decision"], "ACCEPT WITH FOLLOW-UP")
-        acc_text = (task_dir / "Acceptance.md").read_text(encoding="utf-8")
-        self.assertIn("用户决定: ACCEPT WITH FOLLOW-UP", acc_text)
-        self.assertIn("## CEO Final Sign-off", acc_text)
-        self.assertIn("新建 tsk-02 跟进文档", acc_text)
-        self.assertEqual(acc_payload["ac_changes"], [{"ac": "AC-02", "old": "NOT RUN", "new": "PASS"}])
+        self.assertEqual(acc_payload["ac_changes"], [{"ac": "AC-02", "old": "MANUAL", "new": "PASS"}])
 
-    def test_approve_rejections_and_atomic_rollback(self) -> None:
-        tmp, _project, task_dir, base_commit, profile, profile_hash = self._setup_project()
-        self.addCleanup(tmp.cleanup)
+        board_done = (project / "AgentContext" / "ProjectBoard.md").read_text(encoding="utf-8")
+        self.assertIn("| tsk-01 | L1 | ARCHIVED |", board_done)
+        metrics = (project / "AgentContext" / "Workflow" / "Metrics.md").read_text(encoding="utf-8")
+        self.assertIn("| tsk-01 | L1 | v01 | YES | A01 | YES | 0 | AI_WATCHDOG | ACCEPT WITH FOLLOW-UP |", metrics)
 
-        (task_dir / "Plan-v01.md").write_text(
-            _plan_text("tsk-01", profile=profile, profile_hash=profile_hash, base_commit=base_commit),
-            encoding="utf-8",
-        )
-        (task_dir / "Plan-v02.md").write_text(
-            _plan_text(
-                "tsk-01",
-                profile=profile,
-                profile_hash=profile_hash,
-                base_commit=base_commit,
-                version="02",
-                status="NEED_INVESTIGATION",
-            ),
-            encoding="utf-8",
-        )
-
-        # Old --plan v01 rejected
-        old_plan = _run_cli("approve", str(task_dir), "--plan", "v01", "--yes")
-        self.assertEqual(old_plan.returncode, 2)
-
-        # NEED_INVESTIGATION rejected
-        need_inv = _run_cli("approve", str(task_dir), "--yes")
-        self.assertEqual(need_inv.returncode, 2)
-
-        # Planner precheck failure leaves zero edits on Plan-v02.md
-        bad_plan = _plan_text(
-            "tsk-01",
-            profile=profile,
-            profile_hash=profile_hash,
-            base_commit=base_commit,
-            version="02",
-            blueprint="LOCKED",
-            include_blueprint_section=False,  # Triggers 4l FAIL
-        )
-        p2 = task_dir / "Plan-v02.md"
-        p2.write_text(bad_plan, encoding="utf-8")
-        before_sha = hashlib.sha256(p2.read_bytes()).hexdigest()
-
-        fail_app = _run_cli("approve", str(task_dir), "--yes")
-        self.assertEqual(fail_app.returncode, 1)
-        self.assertEqual(hashlib.sha256(p2.read_bytes()).hexdigest(), before_sha)
-        self.assertFalse((task_dir / "ApprovalRecord.md").exists())
-
-    def test_accept_ac_rules_override_idempotency_and_rollback(self) -> None:
-        tmp, _project, task_dir, base_commit, profile, profile_hash = self._setup_project()
-        self.addCleanup(tmp.cleanup)
-
-        # Set up approved plan with AC-01, AC-02, AC-03 (GUI)
-        p1 = _plan_text(
-            "tsk-01",
-            profile=profile,
-            profile_hash=profile_hash,
-            base_commit=base_commit,
-        ).replace(
-            "| AC-02 | CEO_MANUAL_ACCEPTANCE | CEO | 人工确认输出 | OBSERVATION |",
-            "| AC-02 | CEO_MANUAL_ACCEPTANCE | CEO | 人工确认输出 | OBSERVATION |\n"
-            "| AC-03 | UNITY_GUI_REQUIRED | CEO | 场景检查 | OBSERVATION |",
-        ).replace(
-            "| AC-02 | 检查输出 | 终端 | 符合预期 |",
-            "| AC-02 | 检查输出 | 终端 | 符合预期 |\n| AC-03 | 检查场景 | Editor | 正常 |",
-        )
-        (task_dir / "Plan-v01.md").write_text(p1, encoding="utf-8")
-        self.assertEqual(_run_cli("approve", str(task_dir), "--yes").returncode, 0)
-
-        (task_dir / "ExecutionReport-A01.md").write_text(
-            _exec_report_text("tsk-01").replace(
-                "| AC-02 | NOT RUN | OBSERVATION | 待 CEO 确认 |",
-                "| AC-02 | NOT RUN | OBSERVATION | 待 CEO 确认 |\n"
-                "| AC-03 | NOT RUN | OBSERVATION | 待 CEO 检查 |",
-            ),
-            encoding="utf-8",
-        )
-        acc_path = task_dir / "Acceptance.md"
-        acc_path.write_text(_acceptance_text("tsk-01", include_gui_row=True), encoding="utf-8")
-
-        # --ac targeting WORKER row must fail (exit 2)
-        worker_ac = _run_cli(
-            "accept", str(task_dir), "--decision", "ACCEPT", "--ac", "AC-01=FAIL", "--yes"
-        )
-        self.assertEqual(worker_ac.returncode, 2)
-
-        # Simulate archive failure (AC-03 left NOT RUN fails? Actually NOT RUN is in AC_RESULTS,
-        # so simulate Blueprint VIOLATION to force archive FAIL and verify rollback!)
-        # Here test valid REJECT with --ac AC-03=FAIL, then --force idempotency
-        res_rej = _run_cli(
-            "accept",
-            str(task_dir),
-            "--decision",
-            "REJECT",
-            "--ac",
-            "AC-03=FAIL",
-            "--note",
-            "重做",
-            "--yes",
-            "--json",
-        )
-        self.assertEqual(res_rej.returncode, 0, res_rej.stdout + res_rej.stderr)
-        rej_payload = json.loads(res_rej.stdout)
-        self.assertEqual(
-            rej_payload["ac_changes"],
-            [
-                {"ac": "AC-02", "old": "NOT RUN", "new": "FAIL"},
-                {"ac": "AC-03", "old": "NOT RUN", "new": "FAIL"},
-            ],
-        )
-
-        # Second accept without --force blocked
-        dup = _run_cli("accept", str(task_dir), "--decision", "ACCEPT", "--yes")
-        self.assertEqual(dup.returncode, 2)
-
-        # With --force, CEO Final Sign-off is replaced idempotently (appears once)
-        res_acc = _run_cli(
-            "accept", str(task_dir), "--decision", "ACCEPT", "--force", "--yes"
-        )
-        self.assertEqual(res_acc.returncode, 0, res_acc.stdout + res_acc.stderr)
-        final_text = acc_path.read_text(encoding="utf-8")
-        self.assertEqual(final_text.count("## CEO Final Sign-off"), 1)
-        self.assertIn("用户决定: ACCEPT", final_text)
-
-    def test_accept_rollback_on_archive_validation_failure(self) -> None:
-        tmp, _project, task_dir, base_commit, profile, profile_hash = self._setup_project()
-        self.addCleanup(tmp.cleanup)
-
-        (task_dir / "Plan-v01.md").write_text(
-            _plan_text(
-                "tsk-01",
-                profile=profile,
-                profile_hash=profile_hash,
-                base_commit=base_commit,
-                blueprint="LOCKED",
-                include_blueprint_section=True,
-            ),
-            encoding="utf-8",
-        )
-        self.assertEqual(_run_cli("approve", str(task_dir), "--yes").returncode, 0)
-        (task_dir / "ExecutionReport-A01.md").write_text(
-            _exec_report_text("tsk-01", include_blueprint=True),
-            encoding="utf-8",
-        )
-        acc_path = task_dir / "Acceptance.md"
-        acc_path.write_text(
-            _acceptance_text(
-                "tsk-01",
-                include_blueprint_review=True,
-                bp_decision="VIOLATION",
-            ),
-            encoding="utf-8",
-        )
-        before_sha = hashlib.sha256(acc_path.read_bytes()).hexdigest()
-
-        res = _run_cli("accept", str(task_dir), "--decision", "ACCEPT", "--yes")
-        self.assertEqual(res.returncode, 1)
-        self.assertEqual(hashlib.sha256(acc_path.read_bytes()).hexdigest(), before_sha)
-
-    def test_blueprint_boundary_and_report_checks(self) -> None:
+    def test_approve_rejections_and_blueprint_soft_cap_warning(self) -> None:
         tmp, _project, task_dir, base_commit, profile, profile_hash = self._setup_project()
         self.addCleanup(tmp.cleanup)
 
@@ -493,8 +353,116 @@ class SignoffAndBlueprintTests(unittest.TestCase):
         )
         report = vh.validate(task_dir, "planner")
         self.assertFalse(report.ok)
-        check_4l = next(c for c in report.checks if c.item == "4l. Core Code Blueprint")
-        self.assertEqual(check_4l.status, "FAIL")
+        self.assertEqual(next(c for c in report.checks if c.item == "4l. Core Code Blueprint").status, "FAIL")
+
+        # > 200 lines in LOCKED blueprint -> non-blocking WARN
+        (task_dir / "Plan-v02.md").write_text(
+            _plan_text(
+                "tsk-01",
+                profile=profile,
+                profile_hash=profile_hash,
+                base_commit=base_commit,
+                version="02",
+                blueprint="LOCKED",
+                include_blueprint_section=True,
+                blueprint_extra_lines=205,
+            ),
+            encoding="utf-8",
+        )
+        report2 = vh.validate(task_dir, "planner")
+        self.assertTrue(report2.ok)
+        check_4l = next(c for c in report2.checks if c.item == "4l. Core Code Blueprint")
+        self.assertEqual(check_4l.status, "WARN")
+        self.assertIn("200", check_4l.detail)
+
+        # Old --plan v01 rejected
+        self.assertEqual(_run_cli("approve", str(task_dir), "--plan", "v01", "--yes").returncode, 2)
+
+    def test_accept_override_idempotency_and_atomic_rollback(self) -> None:
+        tmp, project, task_dir, base_commit, profile, profile_hash = self._setup_project()
+        self.addCleanup(tmp.cleanup)
+
+        (task_dir / "Plan-v01.md").write_text(
+            _plan_text(
+                "tsk-01",
+                profile=profile,
+                profile_hash=profile_hash,
+                base_commit=base_commit,
+                include_gui_ac=True,
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(_run_cli("approve", str(task_dir), "--yes").returncode, 0)
+        (task_dir / "ExecutionReport-A01.md").write_text(
+            _exec_report_text("tsk-01", include_gui_ac=True),
+            encoding="utf-8",
+        )
+        acc_path = task_dir / "Acceptance.md"
+        acc_path.write_text(_acceptance_text("tsk-01", include_gui_ac=True), encoding="utf-8")
+
+        # --ac targeting WORKER row must fail (exit 2)
+        self.assertEqual(
+            _run_cli("accept", str(task_dir), "--decision", "ACCEPT", "--ac", "AC-01=FAIL", "--yes").returncode,
+            2,
+        )
+
+        res_rej = _run_cli(
+            "accept", str(task_dir), "--decision", "REJECT", "--ac", "AC-03=FAIL", "--note", "重做", "--yes", "--json"
+        )
+        self.assertEqual(res_rej.returncode, 0, res_rej.stdout + res_rej.stderr)
+        metrics_rej = (project / "AgentContext" / "Workflow" / "Metrics.md").read_text(encoding="utf-8")
+        self.assertIn("| tsk-01 | L1 | v01 | YES | A01 | NO | 0 | MACHINE_GATE | REJECT |", metrics_rej)
+
+        # Second accept without --force blocked
+        self.assertEqual(_run_cli("accept", str(task_dir), "--decision", "ACCEPT", "--yes").returncode, 2)
+
+        # With --force, Acceptance and Metrics update idempotently (only 1 row for tsk-01)
+        res_acc = _run_cli("accept", str(task_dir), "--decision", "ACCEPT", "--force", "--yes")
+        self.assertEqual(res_acc.returncode, 0, res_acc.stdout + res_acc.stderr)
+        final_metrics = (project / "AgentContext" / "Workflow" / "Metrics.md").read_text(encoding="utf-8")
+        self.assertEqual(final_metrics.count("| tsk-01 |"), 1)
+        self.assertIn("ACCEPT |", final_metrics)
+
+    def test_accept_rollback_on_blueprint_violation(self) -> None:
+        tmp, project, task_dir, base_commit, profile, profile_hash = self._setup_project()
+        self.addCleanup(tmp.cleanup)
+
+        (task_dir / "Plan-v01.md").write_text(
+            _plan_text(
+                "tsk-01",
+                profile=profile,
+                profile_hash=profile_hash,
+                base_commit=base_commit,
+                verification_mode="AI_WATCHDOG",
+                blueprint="LOCKED",
+                include_blueprint_section=True,
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(_run_cli("approve", str(task_dir), "--yes").returncode, 0)
+        (task_dir / "ExecutionReport-A01.md").write_text(
+            _exec_report_text("tsk-01", include_blueprint=True),
+            encoding="utf-8",
+        )
+        acc_path = task_dir / "Acceptance.md"
+        acc_path.write_text(
+            _acceptance_text(
+                "tsk-01",
+                verification_mode="AI_WATCHDOG",
+                semantic_status="PASS",
+                include_blueprint_review=True,
+                bp_decision="VIOLATION",
+            ),
+            encoding="utf-8",
+        )
+        before_sha = hashlib.sha256(acc_path.read_bytes()).hexdigest()
+        metrics_path = project / "AgentContext" / "Workflow" / "Metrics.md"
+        before_metrics = metrics_path.read_bytes()
+
+        res = _run_cli("accept", str(task_dir), "--decision", "ACCEPT", "--yes")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(hashlib.sha256(acc_path.read_bytes()).hexdigest(), before_sha)
+        self.assertEqual(metrics_path.read_bytes(), before_metrics)
 
     def test_accept_l0_path(self) -> None:
         tmp, project, _task_dir, base_commit, profile, profile_hash = self._setup_project()
@@ -505,34 +473,19 @@ class SignoffAndBlueprintTests(unittest.TestCase):
         l0_dir = Path(json.loads(l0_res.stdout)["task_dir"])
         (l0_dir / "TaskBrief.md").write_text(
             "# TASK BRIEF (L0) — tsk-02\n"
-            f"Task ID: tsk-02 / Task Level: L0 / Workflow Version: v4.0 / Base Commit: {base_commit}\n"
+            f"Task ID: tsk-02 / Task Level: L0 / Workflow Version: v5.0 / Base Commit: {base_commit}\n"
             f"Project Profile: {profile}\n"
             f"Profile Hash: {profile_hash}\n"
-            "目标与验收: WORKER_AUTOMATABLE / WORKER / TEST_RESULT / unittest exit 0\n"
+            f'目标与验收: WORKER_AUTOMATABLE / WORKER / `{sys.executable} -c "print(123)"`\n'
             "文件边界: MODIFY `src/app/**`; FORBIDDEN `pyproject.toml`; Computer-Use Authorization: NONE\n",
             encoding="utf-8",
         )
         (l0_dir / "ExecutionReport-A01.md").write_text(
-            _exec_report_text("tsk-02")
-            .replace("| AC-02 | NOT RUN | OBSERVATION | 待 CEO 确认 |\n", ""),
+            _exec_report_text("tsk-02", include_ceo_ac=False),
             encoding="utf-8",
         )
-        (l0_dir / "Acceptance.md").write_text(
-            _acceptance_text("tsk-02")
-            .replace("| AC-02 | CEO_MANUAL_ACCEPTANCE | CEO | 人工确认输出 | NOT RUN | OBSERVATION |\n", ""),
-            encoding="utf-8",
-        )
-        res = _run_cli(
-            "accept",
-            str(l0_dir),
-            "--l0",
-            "--decision",
-            "ACCEPT",
-            "--note",
-            "L0 快速放行",
-            "--yes",
-            "--json",
-        )
+        self.assertEqual(_run_cli("verify", str(l0_dir), "--l0", "--json").returncode, 0)
+        res = _run_cli("accept", str(l0_dir), "--l0", "--decision", "ACCEPT", "--note", "L0 通过", "--yes", "--json")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         payload = json.loads(res.stdout)
         self.assertTrue(payload["ok"])

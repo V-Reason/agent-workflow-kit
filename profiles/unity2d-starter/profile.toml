@@ -1,6 +1,6 @@
 schema_version = 1
 id = "unity2d-starter"
-version = "4.1.0"
+version = "5.0.0"
 display_name = "Unity 2D Starter"
 description = "在 Unity Hub 已创建的空 2D 项目上安装最小 asmdef、组合根和示例测试"
 requires = ["unity2d"]

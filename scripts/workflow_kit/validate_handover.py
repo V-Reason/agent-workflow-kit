@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""validate_handover.py - v4.0 handover, evidence and Git-scope validator."""
+"""validate_handover.py - v5.0 handover, evidence, blueprint and Git-scope validator."""
 
 from __future__ import annotations
 
@@ -16,12 +16,14 @@ from pathlib import Path, PurePath
 from typing import Callable
 
 try:
-    from .lockfile import legacy_context_error
+    from . import WORKFLOW_VERSION
+    from .lockfile import LOCK_PATH, PROFILE_PATH, legacy_context_error
     from .task_id import TASK_ID_HINT, classify_task_id, legacy_warning, task_id_in_text
 except ImportError:  # pragma: no cover - direct script execution fallback
     if str(Path(__file__).resolve().parents[1]) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from workflow_kit.lockfile import legacy_context_error
+    from workflow_kit import WORKFLOW_VERSION
+    from workflow_kit.lockfile import LOCK_PATH, PROFILE_PATH, legacy_context_error
     from workflow_kit.task_id import (
         TASK_ID_HINT,
         classify_task_id,
@@ -29,12 +31,11 @@ except ImportError:  # pragma: no cover - direct script execution fallback
         task_id_in_text,
     )
 
-WORKFLOW_VERSION = "v4.0"
 PLAN_FILE_PATTERN = re.compile(r"^Plan-v(\d{2})\.md$")
 EXEC_REPORT_PATTERN = re.compile(r"^ExecutionReport-A0([1-3])\.md$")
 ROUND_DIR_PATTERN = re.compile(r"^Round(\d{2})$")
 MANIFEST_ENTRY_RE = re.compile(
-    r"^\|\s*`?(?P<staged>[^|`]+?)`?\s*\|\s*(?P<layer>L[123])\s*\|"
+    r"^\|\s*`?(?P<staged>[^|`]+?)`?\s*\|\s*(?P<layer>L[0123])\s*\|"
     r"\s*`?(?P<source>[^|`]+?)`?\s*\|\s*(?P<tokens>\d+)\s*\|"
     r"\s*(?P<sha256>[0-9a-f]{64})\s*\|$"
 )
@@ -43,57 +44,36 @@ COMMIT_TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{1,2}:\d{2}(:\d{2})?)?")
 PLAN_VERSION_FIELD_RE = re.compile(r"Plan\s*Version[:：]?\s*v?(\d{2})", re.IGNORECASE)
 TASK_LEVEL_FIELD_RE = re.compile(r"Task\s*Level[:：]?\s*L(\d)", re.IGNORECASE)
 CONCLUSION_LINE_RE = re.compile(
-    r"^(?:\*\*)?Conclusion(?:\*\*)?[:：][ \t]*(.+?)[ \t]*$", re.MULTILINE
-)
-ACCEPTANCE_DECISION_LINE_RE = re.compile(
-    r"^(?:\*\*)?(?:用户决定|Decision)(?:\*\*)?[:：][ \t]*(.+?)[ \t]*$",
+    r"^(?:[-*]\s+)?(?:\*\*)?Conclusion(?:\*\*)?[:：][ \t]*(.+?)[ \t]*$",
     re.MULTILINE,
 )
 APPROVAL_DECISION_LINE_RE = re.compile(
-    r"^(?:\*\*)?Decision(?:\*\*)?[:：][ \t]*(.+?)[ \t]*$", re.MULTILINE
+    r"^(?:[-*]\s+)?(?:\*\*)?Decision(?:\*\*)?[:：][ \t]*(.+?)[ \t]*$",
+    re.MULTILINE,
 )
 
 TASK_BRIEF_SECTIONS = [
-    "Objective",
-    "Background",
-    "Current Behavior",
-    "Expected Behavior",
-    "Non-goals",
-    "已知约束",
-    "相关模块与文件",
-    "已观察到的错误",
-    "验收方式",
-    "其他说明",
+    "1. Objective & Background",
+    "2. Current State & Problem",
+    "3. Non-goals",
+    "4. Constraints & References",
 ]
+TASK_BRIEF_LINE_SOFT_CAP = 40
+
 PLAN_SECTIONS = [
     "0. Metadata",
-    "1. Objective",
-    "2. Non-goals",
-    "3. Current State",
-    "4. Constraints",
-    "5. Proposed Design",
-    "6. File Scope",
-    "7. Execution Steps",
-    "8. Engineering Rules",
-    "9. Acceptance Criteria",
-    "10. Test Plan",
-    "11. Risks",
-    "12. Rollback",
-    "13. Open Questions",
-    "14. Approval",
+    "1. Objective & Non-goals",
+    "2. Proposed Design",
+    "3. File Scope",
+    "4. Execution Steps",
+    "5. Acceptance & Gate Matrix",
+    "6. Risks & Rollback",
 ]
 EXEC_REPORT_SECTIONS = [
-    "1. Preflight",
-    "2. Actual Changes",
-    "3. Step Results",
-    "4. Commands",
-    "5. AC Mapping",
-    "6. Tests",
-    "7. Usage",
-    "8. Deviations",
-    "9. Remaining Issues",
-    "10. Rollback",
-    "11. Conclusion",
+    "1. Preflight & Actual Changes",
+    "2. Gate & AC Evidence",
+    "3. Deviations & Remaining Issues",
+    "4. Rollback",
 ]
 RECON_SECTIONS = [
     "1. Scope",
@@ -101,8 +81,7 @@ RECON_SECTIONS = [
     "3. Key Files",
     "4. Interface Facts",
     "5. Risks",
-    "6. Context Manifest",
-    "7. Evidence",
+    "6. Evidence",
 ]
 
 PLAN_ALLOWED_STATUSES_PLANNER = {"DRAFT", "NEED_INVESTIGATION", "IN_REVIEW", "APPROVED"}
@@ -110,31 +89,21 @@ PLAN_ALLOWED_STATUSES_WORKER = {"APPROVED"}
 CONCLUSION_ENUM = {"PASS", "PASS WITH WARNINGS", "FAIL", "BLOCKED", "NOT RUN"}
 ACCEPTANCE_DECISIONS = {"ACCEPT", "ACCEPT WITH FOLLOW-UP", "REJECT"}
 APPROVAL_DECISIONS = {"APPROVED", "APPROVED WITH CONDITIONS"}
+VERIFICATION_MODES = {"MACHINE_GATE", "AI_WATCHDOG"}
 AC_CLASSES = {
     "WORKER_AUTOMATABLE",
     "UNITY_GUI_REQUIRED",
     "CEO_MANUAL_ACCEPTANCE",
 }
 AC_EXECUTORS = {"WORKER", "CEO", "WORKER_COMPUTER_USE"}
-EVIDENCE_TYPES = {
-    "COMMAND",
-    "EXIT_CODE",
-    "TEST_RESULT",
-    "DIFF",
-    "MANIFEST",
-    "HASH",
-    "LOG",
-    "RUNTIME_OUTPUT",
-    "SCREENSHOT",
-    "VIDEO",
-    "OBSERVATION",
-}
-VISUAL_EVIDENCE = {"SCREENSHOT", "VIDEO", "OBSERVATION"}
-AC_RESULTS = {"PASS", "FAIL", "NOT RUN", "BLOCKED", "NOT APPLICABLE"}
-BLUEPRINT_MODES = {"NONE", "LOCKED"}
+AC_RESULTS = {"PASS", "FAIL", "NOT RUN", "MANUAL", "BLOCKED", "NOT APPLICABLE"}
+VISUAL_ONLY_KEYWORDS = ("SCREENSHOT", "VIDEO", "OBSERVATION")
+BLUEPRINT_MODES = {"NONE", "CONTRACT_ONLY", "LOCKED"}
+BLUEPRINT_LINE_SOFT_CAP = 200
 BLUEPRINT_UNIT_RE = re.compile(r"^BP-\d{2,}$")
 BLUEPRINT_FIDELITY_ENUM = {"VERBATIM", "COSMETIC"}
 BLUEPRINT_REVIEW_ENUM = {"INTACT", "COSMETIC_ONLY", "VIOLATION"}
+SEMANTIC_AUDIT_VALID = {"PASS", "PASS WITH WARNINGS", "FAIL"}
 MODES = ("planner", "worker", "watchdog", "archive")
 LEGACY_MODE_HINTS = {
     "exec" + "utor": "worker",
@@ -142,15 +111,15 @@ LEGACY_MODE_HINTS = {
 }
 L0_MINI_REQUIRED_MARKS = ["目标与验收", "文件边界"]
 
-REQUIRED_FEED_FILES = {
-    "L1-ProjectOverview.md",
-    "L1-CodingStandards.md",
+REQUIRED_CHAT_FEED_FILES = {
+    "L0-AGENTS.md",
+    "L1-Architecture.md",
     "L1-BuildAndTest.md",
-    "L2-Architecture.md",
     "L2-ModuleMap.md",
 }
 APPROVAL_FIELD_KEYS = [
     "Workflow Version",
+    "Verification Mode",
     "Approved Write Boundaries",
     "Explicitly Forbidden",
     "Computer-Use Authorization",
@@ -229,6 +198,17 @@ class Report:
         )
 
 
+@dataclass
+class DiffAuditResult:
+    status: str  # "ok" | "warn" | "fail"
+    base_commit: str | None
+    business_changes: list[tuple[str, str]]
+    forbidden_hits: list[str]
+    outside_boundary: list[str]
+    unplanned_in_boundary: list[str]
+    note: str = ""
+
+
 def _read(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
@@ -255,10 +235,17 @@ def _section_text(text: str, heading: str) -> str:
     if match is None:
         return ""
     level = len(match.group(1))
-    next_heading = re.compile(rf"^#{{1,{level}}}\s+", re.MULTILINE).search(
-        text, match.end()
-    )
-    end = next_heading.start() if next_heading else len(text)
+    heading_re = re.compile(rf"^#{{1,{level}}}\s+")
+    in_fence = False
+    pos = match.end()
+    end = len(text)
+    for line in text[pos:].splitlines(keepends=True):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence and heading_re.match(line):
+            end = pos
+            break
+        pos += len(line)
     return text[match.end() : end].strip()
 
 
@@ -275,6 +262,11 @@ def _subheading_bullets(text: str, heading: str) -> list[str]:
         for line in match.group(1).splitlines()
         if re.match(r"^\s*[-*]\s+", line)
     ]
+
+
+def _normalize_value(value: str) -> str:
+    normalized = value.strip().strip("`").strip("*").strip()
+    return re.sub(r"\s+", " ", normalized)
 
 
 def _normalize_table_cell(value: str) -> str:
@@ -296,448 +288,21 @@ def _markdown_table(text: str) -> tuple[list[str], list[list[str]]]:
     return rows[0], rows[1:]
 
 
-def _parse_scope_item(value: str) -> str | None:
-    normalized = value.strip().replace("`", "")
-    match = re.fullmatch(
-        r"(MODIFY|CREATE|DELETE)\s+(.+)",
-        normalized,
-        re.IGNORECASE,
-    )
-    if match is None:
-        return None
-    path = match.group(2).strip().replace("\\", "/")
-    if (
-        not path
-        or path in {".", "/", "**", "**/*"}
-        or path.startswith("/")
-        or ".." in PurePath(path).parts
-    ):
-        return None
-    return f"{match.group(1).upper()} {path}"
-
-
-def _parse_forbidden_item(value: str) -> str | None:
-    path = value.strip().replace("`", "").replace("\\", "/")
-    if (
-        not path
-        or path in {".", "/", "**", "**/*"}
-        or path.startswith("/")
-        or ".." in PurePath(path).parts
-    ):
-        return None
-    return path
-
-
-def _scope_from_plan(text: str) -> tuple[list[str], list[str], str]:
-    section = _section_text(text, "6. File Scope")
-    write_items = [
-        parsed
-        for value in _subheading_bullets(section, "Write Boundaries")
-        if (parsed := _parse_scope_item(value)) is not None
-    ]
-    forbidden = [
-        parsed
-        for value in _subheading_bullets(section, "Forbidden")
-        if (parsed := _parse_forbidden_item(value)) is not None
-    ]
-    read_policy = ", ".join(_subheading_bullets(section, "Read Policy"))
-    return sorted(write_items), sorted(forbidden), read_policy
-
-
-def _plan_blueprint_mode(text: str) -> str | None:
-    raw = _field_value(text, "Core Code Blueprint")
-    if raw is None:
-        return None
-    return _normalize_value(raw).upper()
-
-
-def _parse_plan_blueprint(text: str) -> tuple[list[dict[str, str]], list[str]]:
-    design_sec = _section_text(text, "5. Proposed Design")
-    bp_match = re.search(
-        r"^###\s*(?:5\.4\s+)?Core Code Blueprint\s*$(.*?)(?=^###\s+|\Z)",
-        design_sec,
-        re.MULTILINE | re.DOTALL | re.IGNORECASE,
-    )
-    if bp_match is None:
-        return [], ["Core Code Blueprint 为 LOCKED，但缺少 ### 5.4 Core Code Blueprint 小节"]
-    bp_body = bp_match.group(1)
-    table_part = re.split(r"^####\s+", bp_body, maxsplit=1, flags=re.MULTILINE)[0]
-    headers, rows = _markdown_table(table_part)
-    required = {"Unit", "Target Path", "Locked Elements"}
-    if not required.issubset(headers):
-        return [], ["5.4 Core Code Blueprint 必须包含 Unit / Target Path / Locked Elements 表"]
-    pos = {header: idx for idx, header in enumerate(headers)}
-    units: list[dict[str, str]] = []
-    errors: list[str] = []
-    seen: set[str] = set()
-    for row in rows:
-        if len(row) < len(headers):
-            errors.append("Core Code Blueprint 表格存在列数不足的行")
+def _markdown_table_raw(text: str) -> tuple[list[str], list[list[str]]]:
+    """Parse a markdown table preserving inline backticks in data cells."""
+    rows: list[list[str]] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|") or not stripped.endswith("|"):
             continue
-        item = {key: row[pos[key]] for key in required}
-        unit_id = item["Unit"].strip()
-        if not BLUEPRINT_UNIT_RE.fullmatch(unit_id):
-            errors.append(f"Blueprint Unit ID 非法：{unit_id or '空'}（应为 BP-01 等）")
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if cells and all(re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) for cell in cells):
             continue
-        if unit_id in seen:
-            errors.append(f"Blueprint Unit 重复：{unit_id}")
-            continue
-        seen.add(unit_id)
-        target_path = item["Target Path"].strip().replace("\\", "/")
-        if _is_placeholder_value(target_path):
-            errors.append(f"{unit_id} 缺少 Target Path")
-        if _is_placeholder_value(item["Locked Elements"]):
-            errors.append(f"{unit_id} 缺少 Locked Elements")
-        item["Unit"] = unit_id
-        item["Target Path"] = target_path
-        units.append(item)
-    if not units and not errors:
-        errors.append("Core Code Blueprint 为 LOCKED，但单元表为空")
-
-    heading_matches = list(re.finditer(r"^####\s*(BP-\d{2,})\b.*$", bp_body, re.MULTILINE))
-    unit_blocks: dict[str, str] = {}
-    for idx, match in enumerate(heading_matches):
-        end = heading_matches[idx + 1].start() if idx + 1 < len(heading_matches) else len(bp_body)
-        unit_blocks[match.group(1)] = bp_body[match.end() : end]
-
-    write_items, forbidden, _ = _scope_from_plan(text)
-    allowed_patterns = _scope_patterns(write_items, "CREATE") + _scope_patterns(write_items, "MODIFY")
-    for unit in units:
-        uid = unit["Unit"]
-        block = unit_blocks.get(uid)
-        if block is None:
-            errors.append(f"缺少 #### {uid} 核心基准代码块小节")
-        else:
-            code_match = re.search(r"```[^\n]*\n(.*?)```", block, re.DOTALL)
-            if code_match is None or not code_match.group(1).strip():
-                errors.append(f"#### {uid} 必须包含非空 fenced 代码块")
-        path = unit["Target Path"]
-        if not _is_placeholder_value(path) and allowed_patterns:
-            if not _path_matches(path, allowed_patterns):
-                errors.append(f"{uid} Target Path `{path}` 不在 Write Boundaries 内")
-            elif forbidden and _path_matches(path, forbidden, basename_patterns=True):
-                errors.append(f"{uid} Target Path `{path}` 命中 Forbidden")
-    return units, errors
-
-
-def _parse_report_blueprint_fidelity(text: str) -> tuple[dict[str, dict[str, str]], list[str]]:
-    section = _section_text(text, "Blueprint Fidelity")
-    if not section:
-        return {}, ["缺少 ## Blueprint Fidelity 章节"]
-    headers, rows = _markdown_table(section)
-    required = {"Unit", "Target Path", "Fidelity", "Notes"}
-    if not required.issubset(headers):
-        return {}, ["Blueprint Fidelity 必须使用 Unit / Target Path / Fidelity / Notes 表"]
-    pos = {header: idx for idx, header in enumerate(headers)}
-    items: dict[str, dict[str, str]] = {}
-    errors: list[str] = []
-    for row in rows:
-        if len(row) < len(headers):
-            errors.append("Blueprint Fidelity 存在列数不足的行")
-            continue
-        entry = {key: row[pos[key]] for key in required}
-        uid = entry["Unit"].strip()
-        if not BLUEPRINT_UNIT_RE.fullmatch(uid):
-            errors.append(f"Blueprint Fidelity 非法 Unit ID：{uid or '空'}")
-            continue
-        if uid in items:
-            errors.append(f"Blueprint Fidelity Unit 重复：{uid}")
-        entry["Target Path"] = entry["Target Path"].strip().replace("\\", "/")
-        entry["Fidelity"] = entry["Fidelity"].strip().upper()
-        items[uid] = entry
-    return items, errors
-
-
-def _parse_acceptance_blueprint_review(text: str) -> tuple[dict[str, dict[str, str]], list[str]]:
-    section = _section_text(text, "Blueprint Fidelity Review")
-    if not section:
-        return {}, ["缺少 ## Blueprint Fidelity Review 章节"]
-    headers, rows = _markdown_table(section)
-    required = {"Unit", "Decision", "Evidence"}
-    if not required.issubset(headers):
-        return {}, ["Blueprint Fidelity Review 必须使用 Unit / Decision / Evidence 表"]
-    pos = {header: idx for idx, header in enumerate(headers)}
-    items: dict[str, dict[str, str]] = {}
-    errors: list[str] = []
-    for row in rows:
-        if len(row) < len(headers):
-            errors.append("Blueprint Fidelity Review 存在列数不足的行")
-            continue
-        entry = {key: row[pos[key]] for key in required}
-        uid = entry["Unit"].strip()
-        if not BLUEPRINT_UNIT_RE.fullmatch(uid):
-            errors.append(f"Blueprint Fidelity Review 非法 Unit ID：{uid or '空'}")
-            continue
-        if uid in items:
-            errors.append(f"Blueprint Fidelity Review Unit 重复：{uid}")
-        entry["Decision"] = entry["Decision"].strip().upper()
-        items[uid] = entry
-    return items, errors
-
-
-def _parse_plan_ac_contract(text: str) -> tuple[list[dict[str, str]], list[str]]:
-    section = _section_text(text, "9. Acceptance Criteria")
-    headers, rows = _markdown_table(section)
-    required = {"AC", "Class", "Executor", "Criterion", "Primary Evidence"}
-    if not required.issubset(headers):
-        return [], ["Acceptance Criteria 必须使用 AC/Class/Executor/Criterion/Primary Evidence 表"]
-    positions = {header: index for index, header in enumerate(headers)}
-    contracts: list[dict[str, str]] = []
-    errors: list[str] = []
-    seen: set[str] = set()
-    for row in rows:
-        if len(row) < len(headers):
-            errors.append("Acceptance Criteria 存在列数不足的行")
-            continue
-        contract = {key: row[positions[key]] for key in required}
-        ac_id = contract["AC"]
-        if not re.fullmatch(r"AC-\d{2,}", ac_id):
-            errors.append(f"非法 AC ID：{ac_id or '空'}")
-            continue
-        if ac_id in seen:
-            errors.append(f"{ac_id} 重复")
-        seen.add(ac_id)
-        if contract["Class"] not in AC_CLASSES:
-            errors.append(f"{ac_id} Class 非法：{contract['Class'] or '空'}")
-        if contract["Executor"] not in AC_EXECUTORS:
-            errors.append(f"{ac_id} Executor 非法：{contract['Executor'] or '空'}")
-        if _is_placeholder_value(contract["Criterion"]):
-            errors.append(f"{ac_id} Criterion 为空或占位")
-        evidence = {
-            token.strip().upper()
-            for token in re.split(r"[+|]", contract["Primary Evidence"])
-            if token.strip()
-        }
-        invalid_evidence = sorted(evidence - EVIDENCE_TYPES)
-        if not evidence or invalid_evidence:
-            errors.append(
-                f"{ac_id} Primary Evidence 非法：{', '.join(invalid_evidence) or '空'}"
-            )
-        if contract["Class"] == "WORKER_AUTOMATABLE":
-            if contract["Executor"] != "WORKER":
-                errors.append(f"{ac_id} 自动项 Executor 必须为 WORKER")
-            visual = sorted(evidence & VISUAL_EVIDENCE)
-            if visual:
-                errors.append(
-                    f"{ac_id} 自动项不得以截图、视频或观察作为主证据：{', '.join(visual)}"
-                )
-        elif contract["Class"] == "CEO_MANUAL_ACCEPTANCE":
-            if contract["Executor"] != "CEO":
-                errors.append(f"{ac_id} CEO 人工验收项 Executor 必须为 CEO")
-        elif contract["Class"] == "UNITY_GUI_REQUIRED":
-            if contract["Executor"] not in {"CEO", "WORKER_COMPUTER_USE"}:
-                errors.append(f"{ac_id} GUI 项 Executor 必须为 CEO 或 WORKER_COMPUTER_USE")
-        contracts.append(contract)
-    if not contracts and not errors:
-        errors.append("Acceptance Criteria 不得为空")
-    return contracts, errors
-
-
-def _parse_plan_test_plan(text: str) -> tuple[dict[str, dict[str, str]], list[str]]:
-    headers, rows = _markdown_table(_section_text(text, "10. Test Plan"))
-    required = {"AC", "Command / Action", "CWD", "Expected"}
-    if not required.issubset(headers):
-        return {}, ["Test Plan 必须使用 AC/Command / Action/CWD/Expected 表"]
-    positions = {header: index for index, header in enumerate(headers)}
-    items: dict[str, dict[str, str]] = {}
-    errors: list[str] = []
-    for row in rows:
-        if len(row) < len(headers):
-            errors.append("Test Plan 存在列数不足的行")
-            continue
-        item = {key: row[positions[key]] for key in required}
-        ac_id = item["AC"]
-        if not re.fullmatch(r"AC-\d{2,}", ac_id):
-            errors.append(f"Test Plan 非法 AC ID：{ac_id or '空'}")
-            continue
-        if ac_id in items:
-            errors.append(f"Test Plan {ac_id} 重复")
-        if any(_is_placeholder_value(item[key]) for key in required - {"AC"}):
-            errors.append(f"Test Plan {ac_id} 含空值或占位")
-        items[ac_id] = item
-    return items, errors
-
-
-def _computer_use_authorization_errors(value: str | None) -> list[str]:
-    normalized = _normalize_value(value or "")
-    if not normalized.upper().startswith("AUTHORIZED"):
-        return ["缺少 AUTHORIZED"]
-    missing: list[str] = []
-    for label in ("TARGET", "ACTIONS", "SCOPE"):
-        match = re.search(
-            rf"\b{label}\s*=\s*([^;]+)",
-            normalized,
-            re.IGNORECASE,
-        )
-        if match is None or _is_placeholder_value(match.group(1)):
-            missing.append(label)
-    return missing
-
-
-def _computer_use_is_authorized(value: str | None) -> bool:
-    return not _computer_use_authorization_errors(value)
-
-
-def _evidence_tokens(value: str) -> set[str]:
-    return {
-        token.strip().upper()
-        for token in re.split(r"[+|]", value)
-        if token.strip()
-    }
-
-
-def _parse_report_ac_mapping(text: str) -> tuple[dict[str, dict[str, str]], list[str]]:
-    headers, rows = _markdown_table(_section_text(text, "5. AC Mapping"))
-    required = {"AC", "Result", "Evidence Type", "Evidence"}
-    if not required.issubset(headers):
-        return {}, ["AC Mapping 必须使用 AC/Result/Evidence Type/Evidence 表"]
-    positions = {header: index for index, header in enumerate(headers)}
-    mapping: dict[str, dict[str, str]] = {}
-    errors: list[str] = []
-    for row in rows:
-        if len(row) < len(headers):
-            errors.append("AC Mapping 存在列数不足的行")
-            continue
-        item = {key: row[positions[key]] for key in required}
-        ac_id = item["AC"]
-        if not re.fullmatch(r"AC-\d{2,}", ac_id):
-            errors.append(f"AC Mapping 非法 AC ID：{ac_id or '空'}")
-            continue
-        if ac_id in mapping:
-            errors.append(f"AC Mapping {ac_id} 重复")
-        mapping[ac_id] = item
-    if not mapping and not errors:
-        errors.append("AC Mapping 不得为空")
-    return mapping, errors
-
-
-def _check_computer_use_record(
-    text: str,
-    *,
-    approved_authorization: str,
-) -> list[str]:
-    errors: list[str] = []
-    used_value = _field_value(text, "Computer-Use Used")
-    used = _normalize_value(used_value or "").upper()
-    if used not in {"YES", "NO"}:
-        errors.append("Computer-Use Used 必须为 YES 或 NO")
-    authorization = _normalize_value(
-        _field_value(text, "Computer-Use Authorization") or ""
-    )
-    if authorization != approved_authorization:
-        errors.append(
-            f"Computer-Use 报告授权 {authorization or '缺失'} 与批准值 "
-            f"{approved_authorization or '缺失'} 不一致"
-        )
-    if used == "YES":
-        if not _computer_use_is_authorized(approved_authorization):
-            errors.append("Computer-Use 使用未获得专项授权")
-        for field in ("Necessity", "Scope", "Result"):
-            value = _field_value(text, field)
-            if value is None or _is_placeholder_value(value):
-                errors.append(f"Computer-Use {field} 不得为空或占位")
-    return errors
-
-
-def _check_visual_evidence_notes(text: str) -> list[str]:
-    purpose = _field_value(text, "Visual Purpose")
-    scenario = _field_value(text, "Visual Scenario")
-    expected = _field_value(text, "Visual Expected")
-    missing = [
-        key
-        for key, value in (
-            ("Visual Purpose", purpose),
-            ("Visual Scenario", scenario),
-            ("Visual Expected", expected),
-        )
-        if value is None
-        or _is_placeholder_value(value)
-        or _normalize_value(value).upper() == "NOT APPLICABLE"
-    ]
-    return [f"视觉证据缺少 {', '.join(missing)}"] if missing else []
-
-
-def _parse_acceptance_contract(
-    text: str,
-) -> tuple[dict[str, dict[str, str]], list[dict[str, str]], list[str]]:
-    before_review = text.split("## Unplanned Change Review", 1)[0]
-    headers, rows = _markdown_table(before_review)
-    required = {"AC", "Class", "Executor", "Expected", "Result", "Primary Evidence"}
-    if not required.issubset(headers):
-        return {}, [], ["ACCEPTANCE 必须使用 AC/Class/Executor/Expected/Result/Primary Evidence 表"]
-    positions = {header: index for index, header in enumerate(headers)}
-    contracts: dict[str, dict[str, str]] = {}
-    errors: list[str] = []
-    for row in rows:
-        if len(row) < len(headers):
-            errors.append("ACCEPTANCE 存在列数不足的行")
-            continue
-        item = {key: row[positions[key]] for key in required}
-        ac_id = item["AC"]
-        if not re.fullmatch(r"AC-\d{2,}", ac_id):
-            errors.append(f"ACCEPTANCE 非法 AC ID：{ac_id or '空'}")
-            continue
-        if ac_id in contracts:
-            errors.append(f"ACCEPTANCE {ac_id} 重复")
-        contracts[ac_id] = item
-
-    review_headers, review_rows = _markdown_table(
-        _section_text(text, "Unplanned Change Review")
-    )
-    review_required = {"Path", "Decision", "Reason"}
-    if not review_required.issubset(review_headers):
-        errors.append("Unplanned Change Review 必须使用 Path/Decision/Reason 表")
-        review_rows = []
-    review_positions = {
-        header: index for index, header in enumerate(review_headers)
-    }
-    reviews: list[dict[str, str]] = []
-    for row in review_rows:
-        if len(row) < len(review_headers):
-            errors.append("Unplanned Change Review 存在列数不足的行")
-            continue
-        item = {key: row[review_positions[key]] for key in review_required}
-        if item["Decision"] not in {"JUSTIFIED", "UNJUSTIFIED", "NOT APPLICABLE"}:
-            errors.append(f"未计划改动 Decision 非法：{item['Decision']}")
-        if item["Decision"] == "UNJUSTIFIED":
-            errors.append(f"未计划改动 UNJUSTIFIED：{item['Path']}")
-        if _is_placeholder_value(item["Reason"]):
-            errors.append(f"未计划改动 {item['Path']} 缺少理由")
-        reviews.append(item)
-    if not reviews and not errors:
-        errors.append("Unplanned Change Review 不得为空")
-    return contracts, reviews, errors
-
-
-def _find_latest(directory: Path, pattern: re.Pattern[str]) -> tuple[Path | None, int]:
-    found = [path for path in directory.iterdir() if path.is_file() and pattern.match(path.name)]
-    if not found:
-        return None, 0
-    latest = max(found, key=lambda path: int(pattern.match(path.name).group(1)))  # type: ignore[union-attr]
-    return latest, len(found)
-
-
-def _find_all_plans(directory: Path) -> list[Path]:
-    return sorted(
-        (
-            path
-            for path in directory.iterdir()
-            if path.is_file() and PLAN_FILE_PATTERN.match(path.name)
-        ),
-        key=lambda path: (
-            int(PLAN_FILE_PATTERN.match(path.name).group(1)),  # type: ignore[union-attr]
-            path.name,
-        ),
-    )
-
-
-def _latest_detail(name: str, count: int) -> str:
-    return f"已选最新（共 {count} 个版本）：{name}" if count > 1 else name
-
-
-def _normalize_value(value: str) -> str:
-    normalized = value.strip().strip("`").strip("*").strip()
-    return re.sub(r"\s+", " ", normalized)
+        rows.append(cells)
+    if not rows:
+        return [], []
+    headers = [_normalize_table_cell(h) for h in rows[0]]
+    return headers, rows[1:]
 
 
 def _is_placeholder_value(value: str) -> bool:
@@ -787,9 +352,443 @@ def _field_value(text: str, key: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _parse_scope_item(value: str) -> str | None:
+    normalized = value.strip().replace("`", "")
+    match = re.fullmatch(
+        r"(MODIFY|CREATE|DELETE)\s+(.+)",
+        normalized,
+        re.IGNORECASE,
+    )
+    if match is None:
+        return None
+    path = match.group(2).strip().replace("\\", "/")
+    if (
+        not path
+        or path in {".", "/", "**", "**/*"}
+        or path.startswith("/")
+        or ".." in PurePath(path).parts
+    ):
+        return None
+    return f"{match.group(1).upper()} {path}"
+
+
+def _parse_forbidden_item(value: str) -> str | None:
+    path = value.strip().replace("`", "").replace("\\", "/")
+    if (
+        not path
+        or path in {".", "/", "**", "**/*"}
+        or path.startswith("/")
+        or ".." in PurePath(path).parts
+    ):
+        return None
+    return path
+
+
+def _scope_from_plan(text: str) -> tuple[list[str], list[str], list[str]]:
+    section = _section_text(text, "3. File Scope")
+    write_items = [
+        parsed
+        for value in _subheading_bullets(section, "Write Boundaries")
+        if (parsed := _parse_scope_item(value)) is not None
+    ]
+    forbidden = [
+        parsed
+        for value in _subheading_bullets(section, "Forbidden")
+        if (parsed := _parse_forbidden_item(value)) is not None
+    ]
+    protected = _subheading_bullets(section, "Protected Changes")
+    return sorted(write_items), sorted(forbidden), protected
+
+
+def _plan_blueprint_mode(text: str) -> str | None:
+    raw = _field_value(text, "Core Code Blueprint")
+    if raw is None:
+        return None
+    return _normalize_value(raw).upper()
+
+
+def _plan_verification_mode(text: str) -> str | None:
+    raw = _field_value(text, "Verification Mode")
+    if raw is None:
+        return None
+    return _normalize_value(raw).upper()
+
+
+def _effective_verification_mode(directory: Path, *, l0: bool) -> str:
+    """Resolve authoritative Verification Mode (ApprovalRecord > Plan > L0 default)."""
+    if l0:
+        return "MACHINE_GATE"
+    approval = directory / "ApprovalRecord.md"
+    if approval.is_file():
+        mode = _plan_verification_mode(_read(approval))
+        if mode in VERIFICATION_MODES:
+            return mode
+    plan_path, _ = _find_latest(directory, PLAN_FILE_PATTERN)
+    if plan_path is not None:
+        plan_text = _read(plan_path)
+        mode = _plan_verification_mode(plan_text)
+        if mode in VERIFICATION_MODES:
+            return mode
+        level_match = TASK_LEVEL_FIELD_RE.search(plan_text)
+        if level_match and int(level_match.group(1)) >= 2:
+            return "AI_WATCHDOG"
+    return "MACHINE_GATE"
+
+
+def _parse_plan_blueprint(text: str) -> tuple[list[dict[str, str]], list[str], int]:
+    """Parse ### Core Code Blueprint under 2. Proposed Design.
+
+    Returns (units, errors, total_code_lines).
+    """
+    design_sec = _section_text(text, "2. Proposed Design")
+    bp_match = re.search(
+        r"^###\s*(?:\d+\.\d+\s+)?Core Code Blueprint\s*$(.*?)(?=^###\s+|\Z)",
+        design_sec,
+        re.MULTILINE | re.DOTALL | re.IGNORECASE,
+    )
+    if bp_match is None:
+        return [], ["Core Code Blueprint 为 LOCKED，但缺少 ### Core Code Blueprint 小节"], 0
+    bp_body = bp_match.group(1)
+    table_part = re.split(r"^####\s+", bp_body, maxsplit=1, flags=re.MULTILINE)[0]
+    headers, rows = _markdown_table(table_part)
+    required = {"Unit", "Target Path", "Locked Elements"}
+    if not required.issubset(headers):
+        return [], ["Core Code Blueprint 必须包含 Unit / Target Path / Locked Elements 表"], 0
+    pos = {header: idx for idx, header in enumerate(headers)}
+    units: list[dict[str, str]] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        if len(row) < len(headers):
+            errors.append("Core Code Blueprint 表格存在列数不足的行")
+            continue
+        item = {key: row[pos[key]] for key in required}
+        unit_id = item["Unit"].strip()
+        if not BLUEPRINT_UNIT_RE.fullmatch(unit_id):
+            errors.append(f"Blueprint Unit ID 非法：{unit_id or '空'}（应为 BP-01 等）")
+            continue
+        if unit_id in seen:
+            errors.append(f"Blueprint Unit 重复：{unit_id}")
+            continue
+        seen.add(unit_id)
+        target_path = item["Target Path"].strip().replace("\\", "/")
+        if _is_placeholder_value(target_path):
+            errors.append(f"{unit_id} 缺少 Target Path")
+        if _is_placeholder_value(item["Locked Elements"]):
+            errors.append(f"{unit_id} 缺少 Locked Elements")
+        item["Unit"] = unit_id
+        item["Target Path"] = target_path
+        units.append(item)
+    if not units and not errors:
+        errors.append("Core Code Blueprint 为 LOCKED，但单元表为空")
+
+    heading_matches = list(re.finditer(r"^####\s*(BP-\d{2,})\b.*$", bp_body, re.MULTILINE))
+    unit_blocks: dict[str, str] = {}
+    for idx, match in enumerate(heading_matches):
+        end = heading_matches[idx + 1].start() if idx + 1 < len(heading_matches) else len(bp_body)
+        unit_blocks[match.group(1)] = bp_body[match.end() : end]
+
+    write_items, forbidden, _ = _scope_from_plan(text)
+    allowed_patterns = _scope_patterns(write_items, "CREATE") + _scope_patterns(write_items, "MODIFY")
+    total_lines = 0
+    for unit in units:
+        uid = unit["Unit"]
+        block = unit_blocks.get(uid)
+        if block is None:
+            errors.append(f"缺少 #### {uid} 核心基准代码块小节")
+        else:
+            code_blocks = re.findall(r"```[^\n]*\n(.*?)```", block, re.DOTALL)
+            non_empty = [code for code in code_blocks if code.strip()]
+            if not non_empty:
+                errors.append(f"#### {uid} 必须包含非空 fenced 代码块")
+            else:
+                for code in non_empty:
+                    total_lines += len(code.rstrip("\n").splitlines())
+        path = unit["Target Path"]
+        if not _is_placeholder_value(path) and allowed_patterns:
+            if not _path_matches(path, allowed_patterns):
+                errors.append(f"{uid} Target Path `{path}` 不在 Write Boundaries 内")
+            elif forbidden and _path_matches(path, forbidden, basename_patterns=True):
+                errors.append(f"{uid} Target Path `{path}` 命中 Forbidden")
+    return units, errors, total_lines
+
+
+def _parse_report_blueprint_fidelity(text: str) -> tuple[dict[str, dict[str, str]], list[str]]:
+    section = _section_text(text, "Blueprint Fidelity")
+    if not section:
+        return {}, ["缺少 ### Blueprint Fidelity 小节"]
+    headers, rows = _markdown_table(section)
+    required = {"Unit", "Target Path", "Fidelity", "Notes"}
+    if not required.issubset(headers):
+        return {}, ["Blueprint Fidelity 必须使用 Unit / Target Path / Fidelity / Notes 表"]
+    pos = {header: idx for idx, header in enumerate(headers)}
+    items: dict[str, dict[str, str]] = {}
+    errors: list[str] = []
+    for row in rows:
+        if len(row) < len(headers):
+            errors.append("Blueprint Fidelity 存在列数不足的行")
+            continue
+        entry = {key: row[pos[key]] for key in required}
+        uid = entry["Unit"].strip()
+        if not BLUEPRINT_UNIT_RE.fullmatch(uid):
+            errors.append(f"Blueprint Fidelity 非法 Unit ID：{uid or '空'}")
+            continue
+        if uid in items:
+            errors.append(f"Blueprint Fidelity Unit 重复：{uid}")
+        entry["Target Path"] = entry["Target Path"].strip().replace("\\", "/")
+        entry["Fidelity"] = entry["Fidelity"].strip().upper()
+        items[uid] = entry
+    return items, errors
+
+
+def _parse_acceptance_blueprint_review(text: str) -> tuple[dict[str, dict[str, str]], list[str]]:
+    section = _section_text(text, "Blueprint Fidelity Review")
+    if not section:
+        return {}, ["缺少 ### Blueprint Fidelity Review 小节"]
+    headers, rows = _markdown_table(section)
+    required = {"Unit", "Decision", "Evidence"}
+    if not required.issubset(headers):
+        return {}, ["Blueprint Fidelity Review 必须使用 Unit / Decision / Evidence 表"]
+    pos = {header: idx for idx, header in enumerate(headers)}
+    items: dict[str, dict[str, str]] = {}
+    errors: list[str] = []
+    for row in rows:
+        if len(row) < len(headers):
+            errors.append("Blueprint Fidelity Review 存在列数不足的行")
+            continue
+        entry = {key: row[pos[key]] for key in required}
+        uid = entry["Unit"].strip()
+        if not BLUEPRINT_UNIT_RE.fullmatch(uid):
+            errors.append(f"Blueprint Fidelity Review 非法 Unit ID：{uid or '空'}")
+            continue
+        if uid in items:
+            errors.append(f"Blueprint Fidelity Review Unit 重复：{uid}")
+        entry["Decision"] = entry["Decision"].strip().upper()
+        items[uid] = entry
+    return items, errors
+
+
+def _parse_plan_gate_matrix(text: str) -> tuple[list[dict[str, str]], list[str]]:
+    """Parse Chapter 5 Acceptance & Gate Matrix (single source of truth)."""
+    section = _section_text(text, "5. Acceptance & Gate Matrix")
+    headers, rows = _markdown_table_raw(section)
+    required = {"AC", "Class", "Executor", "Gate Command / Criterion", "Expected"}
+    if not required.issubset(headers):
+        return [], [
+            "5. Acceptance & Gate Matrix 必须使用 AC / Class / Executor / Gate Command / Criterion / Expected 表"
+        ]
+    positions = {header: index for index, header in enumerate(headers)}
+    contracts: list[dict[str, str]] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        if len(row) < len(headers):
+            errors.append("Acceptance & Gate Matrix 存在列数不足的行")
+            continue
+        raw_gate = row[positions["Gate Command / Criterion"]].strip()
+        contract = {
+            "AC": _normalize_value(row[positions["AC"]]),
+            "Class": _normalize_value(row[positions["Class"]]),
+            "Executor": _normalize_value(row[positions["Executor"]]),
+            "Gate Command / Criterion": raw_gate,
+            "Expected": _normalize_value(row[positions["Expected"]]),
+        }
+        ac_id = contract["AC"]
+        if not re.fullmatch(r"AC-\d{2,}", ac_id):
+            errors.append(f"非法 AC ID：{ac_id or '空'}")
+            continue
+        if ac_id in seen:
+            errors.append(f"{ac_id} 重复")
+        seen.add(ac_id)
+        if contract["Class"] not in AC_CLASSES:
+            errors.append(f"{ac_id} Class 非法：{contract['Class'] or '空'}")
+        if contract["Executor"] not in AC_EXECUTORS:
+            errors.append(f"{ac_id} Executor 非法：{contract['Executor'] or '空'}")
+        if _is_placeholder_value(raw_gate):
+            errors.append(f"{ac_id} Gate Command / Criterion 为空或占位")
+        if _is_placeholder_value(contract["Expected"]):
+            errors.append(f"{ac_id} Expected 为空或占位")
+        if contract["Class"] == "WORKER_AUTOMATABLE":
+            if contract["Executor"] != "WORKER":
+                errors.append(f"{ac_id} 自动项 Executor 必须为 WORKER")
+            upper_gate = _normalize_value(raw_gate).upper()
+            if upper_gate in VISUAL_ONLY_KEYWORDS:
+                errors.append(f"{ac_id} 自动项不得仅以截图/视频/观察作为门禁")
+        elif contract["Class"] == "CEO_MANUAL_ACCEPTANCE":
+            if contract["Executor"] != "CEO":
+                errors.append(f"{ac_id} CEO 人工验收项 Executor 必须为 CEO")
+        elif contract["Class"] == "UNITY_GUI_REQUIRED":
+            if contract["Executor"] not in {"CEO", "WORKER_COMPUTER_USE"}:
+                errors.append(f"{ac_id} GUI 项 Executor 必须为 CEO 或 WORKER_COMPUTER_USE")
+        contracts.append(contract)
+    if not contracts and not errors:
+        errors.append("Acceptance & Gate Matrix 不得为空")
+    return contracts, errors
+
+
+def _computer_use_authorization_errors(value: str | None) -> list[str]:
+    normalized = _normalize_value(value or "")
+    if not normalized.upper().startswith("AUTHORIZED"):
+        return ["缺少 AUTHORIZED"]
+    missing: list[str] = []
+    for label in ("TARGET", "ACTIONS", "SCOPE"):
+        match = re.search(
+            rf"\b{label}\s*=\s*([^;]+)",
+            normalized,
+            re.IGNORECASE,
+        )
+        if match is None or _is_placeholder_value(match.group(1)):
+            missing.append(label)
+    return missing
+
+
+def _computer_use_is_authorized(value: str | None) -> bool:
+    return not _computer_use_authorization_errors(value)
+
+
+def _parse_report_ac_evidence(text: str) -> tuple[dict[str, dict[str, str]], list[str]]:
+    section = _section_text(text, "2. Gate & AC Evidence")
+    before_sub = re.split(r"^###\s+", section, maxsplit=1, flags=re.MULTILINE)[0]
+    headers, rows = _markdown_table(before_sub)
+    required = {"AC", "Command", "Exit Code", "Result", "Key Output / Evidence"}
+    if not required.issubset(headers):
+        return {}, [
+            "2. Gate & AC Evidence 必须使用 AC / Command / Exit Code / Result / Key Output / Evidence 表"
+        ]
+    positions = {header: index for index, header in enumerate(headers)}
+    mapping: dict[str, dict[str, str]] = {}
+    errors: list[str] = []
+    for row in rows:
+        if len(row) < len(headers):
+            errors.append("Gate & AC Evidence 存在列数不足的行")
+            continue
+        item = {key: row[positions[key]] for key in required}
+        ac_id = item["AC"]
+        if not re.fullmatch(r"AC-\d{2,}", ac_id):
+            errors.append(f"Gate & AC Evidence 非法 AC ID：{ac_id or '空'}")
+            continue
+        if ac_id in mapping:
+            errors.append(f"Gate & AC Evidence {ac_id} 重复")
+        mapping[ac_id] = item
+    if not mapping and not errors:
+        errors.append("Gate & AC Evidence 不得为空")
+    return mapping, errors
+
+
+def _check_computer_use_record(
+    text: str,
+    *,
+    approved_authorization: str,
+) -> list[str]:
+    errors: list[str] = []
+    used_value = _field_value(text, "Computer-Use Used")
+    used = _normalize_value(used_value or "").upper()
+    if used not in {"YES", "NO"}:
+        errors.append("Computer-Use Used 必须为 YES 或 NO")
+    authorization = _normalize_value(
+        _field_value(text, "Computer-Use Authorization") or ""
+    )
+    if authorization != approved_authorization:
+        errors.append(
+            f"Computer-Use 报告授权 {authorization or '缺失'} 与批准值 "
+            f"{approved_authorization or '缺失'} 不一致"
+        )
+    if used == "YES":
+        if not _computer_use_is_authorized(approved_authorization):
+            errors.append("Computer-Use 使用未获得专项授权")
+        for field_name in ("Necessity", "Scope", "Result"):
+            value = _field_value(text, field_name)
+            if value is None or _is_placeholder_value(value):
+                errors.append(f"Computer-Use {field_name} 不得为空或占位")
+    return errors
+
+
+def _parse_acceptance_contract(
+    text: str,
+) -> tuple[dict[str, dict[str, str]], list[dict[str, str]], list[str]]:
+    gate_sec = _section_text(text, "Machine Gate Results")
+    headers, rows = _markdown_table(gate_sec)
+    required = {"AC", "Class", "Executor", "Command", "Exit Code", "Result", "Output Summary"}
+    if not required.issubset(headers):
+        return {}, [], [
+            "Acceptance.md 必须包含 ## Machine Gate Results 及 AC/Class/Executor/Command/Exit Code/Result/Output Summary 表"
+        ]
+    positions = {header: index for index, header in enumerate(headers)}
+    contracts: dict[str, dict[str, str]] = {}
+    errors: list[str] = []
+    for row in rows:
+        if len(row) < len(headers):
+            errors.append("Machine Gate Results 存在列数不足的行")
+            continue
+        item = {key: row[positions[key]] for key in required}
+        ac_id = item["AC"]
+        if not re.fullmatch(r"AC-\d{2,}", ac_id):
+            errors.append(f"Acceptance 非法 AC ID：{ac_id or '空'}")
+            continue
+        if ac_id in contracts:
+            errors.append(f"Acceptance {ac_id} 重复")
+        contracts[ac_id] = item
+
+    review_headers, review_rows = _markdown_table(
+        _section_text(text, "Unplanned Change Review")
+    )
+    review_required = {"Path", "Decision", "Reason"}
+    if not review_required.issubset(review_headers):
+        errors.append("Unplanned Change Review 必须使用 Path/Decision/Reason 表")
+        review_rows = []
+    review_positions = {
+        header: index for index, header in enumerate(review_headers)
+    }
+    reviews: list[dict[str, str]] = []
+    for row in review_rows:
+        if len(row) < len(review_headers):
+            errors.append("Unplanned Change Review 存在列数不足的行")
+            continue
+        item = {key: row[review_positions[key]] for key in review_required}
+        if item["Decision"] not in {"JUSTIFIED", "UNJUSTIFIED", "NOT APPLICABLE", "PENDING_REVIEW"}:
+            errors.append(f"未计划改动 Decision 非法：{item['Decision']}")
+        if item["Decision"] == "UNJUSTIFIED":
+            errors.append(f"未计划改动 UNJUSTIFIED：{item['Path']}")
+        if item["Decision"] == "PENDING_REVIEW":
+            errors.append(f"未计划改动尚未审阅（PENDING_REVIEW）：{item['Path']}")
+        if _is_placeholder_value(item["Reason"]):
+            errors.append(f"未计划改动 {item['Path']} 缺少理由")
+        reviews.append(item)
+    if not reviews and not errors:
+        errors.append("Unplanned Change Review 不得为空")
+    return contracts, reviews, errors
+
+
+def _find_latest(directory: Path, pattern: re.Pattern[str]) -> tuple[Path | None, int]:
+    found = [path for path in directory.iterdir() if path.is_file() and pattern.match(path.name)]
+    if not found:
+        return None, 0
+    latest = max(found, key=lambda path: int(pattern.match(path.name).group(1)))  # type: ignore[union-attr]
+    return latest, len(found)
+
+
+def _find_all_plans(directory: Path) -> list[Path]:
+    return sorted(
+        (
+            path
+            for path in directory.iterdir()
+            if path.is_file() and PLAN_FILE_PATTERN.match(path.name)
+        ),
+        key=lambda path: (
+            int(PLAN_FILE_PATTERN.match(path.name).group(1)),  # type: ignore[union-attr]
+            path.name,
+        ),
+    )
+
+
+def _latest_detail(name: str, count: int) -> str:
+    return f"已选最新（共 {count} 个版本）：{name}" if count > 1 else name
+
+
 def _project_root_for_task(directory: Path) -> Path | None:
-    for candidate in (directory, *directory.parents):
-        if (candidate / "AgentContext" / "WorkflowLock.toml").is_file():
+    resolved = directory.resolve()
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / LOCK_PATH).is_file():
             return candidate
     return None
 
@@ -798,8 +797,8 @@ def _load_profile_identity(directory: Path) -> tuple[str, str] | None:
     root = _project_root_for_task(directory)
     if root is None:
         return None
-    profile_path = root / "AgentContext" / "WorkflowProfile.toml"
-    lock_path = root / "AgentContext" / "WorkflowLock.toml"
+    profile_path = root / PROFILE_PATH
+    lock_path = root / LOCK_PATH
     try:
         profile = tomllib.loads(profile_path.read_text(encoding="utf-8"))
         lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
@@ -831,10 +830,10 @@ def _check_profile_identity_text(
 ) -> None:
     expected = _load_profile_identity(directory)
     if expected is None:
-        report.add(f"{prefix}. Profile Identity", "FAIL", "缺少合法 v4.0 Profile Lock")
+        report.add(f"{prefix}. Profile Identity", "FAIL", f"缺少合法 {WORKFLOW_VERSION} Profile Lock")
         return
-    profile_value = (_field_value(text, "Project Profile") or "").strip()
-    hash_value = (_field_value(text, "Profile Hash") or "").strip()
+    profile_value = _normalize_value(_field_value(text, "Project Profile") or "")
+    hash_value = _normalize_value(_field_value(text, "Profile Hash") or "")
     expected_profile, expected_hash = expected
     failures: list[str] = []
     if profile_value != expected_profile:
@@ -866,7 +865,7 @@ def check_project_profile(directory: Path, report: Report) -> None:
             "0. Project Profile",
             "FAIL",
             legacy_msg
-            or "项目缺少 Workflow v4.0 WorkflowProfile.toml / WorkflowLock.toml",
+            or f"项目缺少 Workflow {WORKFLOW_VERSION} {PROFILE_PATH} / {LOCK_PATH}",
         )
     else:
         report.add("0. Project Profile", "PASS", identity[0])
@@ -917,21 +916,35 @@ def check_task_brief(directory: Path, report: Report, l0: bool = False) -> None:
                 "FAIL",
                 f"TaskBrief 必须声明 Workflow Version: {WORKFLOW_VERSION}",
             )
-    missing = [section for section in TASK_BRIEF_SECTIONS if section not in text]
+        base_commit = _normalize_value(_field_value(text, "Base Commit") or "")
+        if not base_commit or _is_placeholder_value(base_commit) or not _is_commit_legal(base_commit):
+            report.add("1c. Brief Base Commit", "FAIL", f"Base Commit 缺失或非法：{base_commit or '空'}")
+        else:
+            report.add("1c. Brief Base Commit", "PASS", base_commit)
+
+    missing = [section for section in TASK_BRIEF_SECTIONS if not _has_heading(text, section)]
     if not missing:
-        report.add("1. TaskBrief.md", "PASS", "10 段结构齐全")
+        line_count = len(text.splitlines())
+        if line_count > TASK_BRIEF_LINE_SOFT_CAP:
+            report.add(
+                "1. TaskBrief.md",
+                "WARN",
+                f"4 块结构齐全，但共 {line_count} 行超过 {TASK_BRIEF_LINE_SOFT_CAP} 行意图卡片建议上限",
+            )
+        else:
+            report.add("1. TaskBrief.md", "PASS", f"4 块精简意图卡片齐全（{line_count} 行）")
         return
     if l0 and _check_l0_mini_brief(text):
-        report.add("1. TaskBrief.md", "PASS", "L0 三行 mini 任务书要素齐全")
+        report.add("1. TaskBrief.md", "PASS", "L0 mini 任务书要素齐全")
         return
     if l0:
         report.add(
             "1. TaskBrief.md",
             "FAIL",
-            "须为标准 10 段，或含 v4.0 L0、目标与验收、文件边界、Base Commit 与 Computer-Use 的 mini 简报",
+            f"须为标准 4 块结构，或含 {WORKFLOW_VERSION} L0、目标与验收、文件边界、Base Commit 与 Computer-Use 的 mini 简报",
         )
         return
-    report.add("1. TaskBrief.md", "FAIL", f"缺少 {len(missing)} 段：{'、'.join(missing)}")
+    report.add("1. TaskBrief.md", "FAIL", f"缺少 {len(missing)} 块：{'、'.join(missing)}")
 
 
 def _check_l0_mini_brief(text: str) -> bool:
@@ -961,20 +974,20 @@ def _parse_l0_contract(text: str) -> dict[str, str] | None:
     match = re.search(
         r"(WORKER_AUTOMATABLE|UNITY_GUI_REQUIRED|CEO_MANUAL_ACCEPTANCE)"
         r"\s*/\s*(WORKER|CEO|WORKER_COMPUTER_USE)"
-        r"\s*/\s*([A-Z_+| ]+?)\s*/",
+        r"\s*/\s*(.+)$",
         line,
     )
     if match is None:
         return None
-    evidence = match.group(3).strip()
-    if not _evidence_tokens(evidence) or _evidence_tokens(evidence) - EVIDENCE_TYPES:
+    gate = match.group(3).strip()
+    if _is_placeholder_value(gate):
         return None
     return {
         "AC": "AC-01",
         "Class": match.group(1),
         "Executor": match.group(2),
-        "Criterion": line,
-        "Primary Evidence": evidence,
+        "Gate Command / Criterion": gate,
+        "Expected": "exit 0 / 满足目标",
     }
 
 
@@ -1051,21 +1064,13 @@ def _check_needs_files_rounds(directory: Path, text: str, report: Report) -> Non
         for child in root.iterdir():
             match = ROUND_DIR_PATTERN.fullmatch(child.name)
             if match is None or not child.is_dir() or child.is_symlink():
-                report.add(
-                    "2f. NeedFiles Rounds",
-                    "FAIL",
-                    f"非法轮目录：{child.name}",
-                )
+                report.add("2f. NeedFiles Rounds", "FAIL", f"非法轮目录：{child.name}")
                 return
             round_dirs[int(match.group(1))] = child
 
     numbers = sorted(round_dirs)
     if numbers != list(range(1, len(numbers) + 1)):
-        report.add(
-            "2f. NeedFiles Rounds",
-            "FAIL",
-            f"RoundNN 必须连续编号，当前为 {numbers}",
-        )
+        report.add("2f. NeedFiles Rounds", "FAIL", f"RoundNN 必须连续编号，当前为 {numbers}")
         return
     if numbers != sorted(sections):
         report.add(
@@ -1095,13 +1100,11 @@ def _check_needs_files_rounds(directory: Path, text: str, report: Report) -> Non
             if not child.is_file() or child.is_symlink()
         )
         if non_flat:
-            errors.append(
-                f"Round{number:02d} 补料文件必须平铺：{', '.join(non_flat)}"
-            )
-        for field in ("Reason", "Source Commit", "Round Manifest"):
-            value = _field_value(section, field)
+            errors.append(f"Round{number:02d} 补料文件必须平铺：{', '.join(non_flat)}")
+        for field_name in ("Reason", "Source Commit", "Round Manifest"):
+            value = _field_value(section, field_name)
             if value is None or _is_placeholder_value(value):
-                errors.append(f"Round{number:02d} 缺 {field}")
+                errors.append(f"Round{number:02d} 缺 {field_name}")
         manifest_path = round_dir / "RoundManifest.md"
         if not manifest_path.is_file():
             errors.append(f"Round{number:02d} 缺 RoundManifest.md")
@@ -1122,9 +1125,7 @@ def _check_needs_files_rounds(directory: Path, text: str, report: Report) -> Non
                 continue
             actual_hash = _sha256_file(path)
             if actual_hash != expected_hash:
-                errors.append(
-                    f"Round{number:02d} {staged} SHA-256 不匹配"
-                )
+                errors.append(f"Round{number:02d} {staged} SHA-256 不匹配")
         extras = sorted(
             path.name
             for path in round_dir.iterdir()
@@ -1137,11 +1138,7 @@ def _check_needs_files_rounds(directory: Path, text: str, report: Report) -> Non
     if errors:
         report.add("2f. NeedFiles Rounds", "FAIL", "；".join(errors))
     else:
-        report.add(
-            "2f. NeedFiles Rounds",
-            "PASS",
-            f"{declared_count} 轮目录、映射与 SHA-256 一致",
-        )
+        report.add("2f. NeedFiles Rounds", "PASS", f"{declared_count} 轮目录、映射与 SHA-256 一致")
 
 
 def _find_project_root(task_dir: Path) -> Path | None:
@@ -1162,6 +1159,36 @@ def _run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         check=False,
         env=environment,
     )
+
+
+def _expand_braces(pattern: str) -> list[str]:
+    """Expand non-nested brace alternatives such as src/{a,b}.py into flat patterns."""
+    match = re.search(r"\{([^{}]+)\}", pattern)
+    if match is None:
+        return [pattern]
+    prefix = pattern[: match.start()]
+    suffix = pattern[match.end() :]
+    expanded: list[str] = []
+    for option in match.group(1).split(","):
+        for tail in _expand_braces(suffix):
+            expanded.append(f"{prefix}{option.strip()}{tail}")
+    return expanded
+
+
+def _normalize_match_pattern(pattern: str) -> list[str]:
+    cleaned = pattern.strip().replace("`", "").replace("\\", "/")
+    if not cleaned:
+        return []
+    out: list[str] = []
+    for candidate in _expand_braces(cleaned):
+        candidate = candidate.strip()
+        if not candidate:
+            continue
+        if candidate.endswith("/"):
+            out.append(candidate + "**")
+        else:
+            out.append(candidate)
+    return out
 
 
 def _glob_pattern_regex(pattern: str) -> re.Pattern[str]:
@@ -1194,12 +1221,12 @@ def _path_matches(
     basename_patterns: bool = False,
 ) -> bool:
     name = PurePath(path).name
-    return any(
-        _glob_pattern_regex(pattern).fullmatch(
-            name if basename_patterns and "/" not in pattern else path
-        )
-        for pattern in patterns
-    )
+    for raw_pattern in patterns:
+        for pattern in _normalize_match_pattern(raw_pattern):
+            target = name if basename_patterns and "/" not in pattern else path
+            if _glob_pattern_regex(pattern).fullmatch(target):
+                return True
+    return False
 
 
 def _scope_patterns(scope_items: list[str], action: str) -> list[str]:
@@ -1291,36 +1318,51 @@ def _git_changes(root: Path, base: str) -> list[tuple[str, str]]:
 def _workflow_artifact(path: str, _task_id: str) -> bool:
     return (
         path.startswith("AgentContext/Tasks/")
-        or path.startswith("AgentContext/Evidence/")
-        or path in {"AgentContext/ProjectBoard.md", "AgentContext/Metrics.md"}
+        or path.startswith("AgentContext/Workflow/")
+        or path == "AgentContext/ProjectBoard.md"
     )
 
 
-def _planned_writes(report_text: str) -> set[str]:
+def _planned_writes(report_text: str) -> list[str]:
+    """Extract planned write patterns (exact paths, directory prefixes, globs, braces)."""
     start = re.search(
-        r"^Planned Writes[:：]\s*$",
+        r"^(?:[-*]\s+)?Planned Writes[:：][ \t]*(.*)$",
         report_text,
         re.MULTILINE | re.IGNORECASE,
     )
     if start is None:
-        return set()
-    end = re.search(
-        r"^(?:Discovered Inputs|##\s+|[-*]\s+[A-Z][^\n]*:)\s*",
-        report_text[start.end() :],
-        re.MULTILINE,
-    )
-    block = (
-        report_text[start.end() : start.end() + end.start()]
-        if end is not None
-        else report_text[start.end() :]
-    )
-    planned: set[str] = set()
-    for line in block.splitlines():
-        value = re.sub(r"^\s*[-*]\s*", "", line)
-        match = re.search(r"`?([^`\s]+)`?\s*$", value)
-        if match and "/" in match.group(1):
-            planned.add(match.group(1).replace("\\", "/"))
-    return planned
+        return []
+    inline_tail = start.group(1).strip()
+    lines: list[str] = []
+    if inline_tail and inline_tail.casefold() != "none":
+        lines.append(inline_tail)
+    for line in report_text[start.end() :].splitlines():
+        if not line.strip():
+            continue
+        if re.match(r"^##\s+", line):
+            break
+        if re.match(r"^(?:[-*]\s+)?(?:Actual Changes|Computer-Use|Discovered Inputs)[:：]", line, re.IGNORECASE):
+            break
+        if re.match(r"^\s*[-*]\s+", line):
+            lines.append(re.sub(r"^\s*[-*]\s*", "", line).strip())
+        else:
+            break
+
+    patterns: list[str] = []
+    for raw in lines:
+        cleaned = raw.strip()
+        if not cleaned or cleaned.casefold() == "none":
+            continue
+        # Strip optional MODIFY/CREATE/DELETE verb prefix
+        cleaned = re.sub(r"^(?:MODIFY|CREATE|DELETE)\s+", "", cleaned, flags=re.IGNORECASE).strip()
+        # Drop trailing explanatory remarks after semicolon or Chinese semicolon
+        cleaned = re.split(r"[;；]", cleaned, maxsplit=1)[0].strip()
+        backtick = re.search(r"`([^`]+)`", cleaned)
+        candidate = backtick.group(1).strip() if backtick else cleaned.split()[0].strip()
+        candidate = candidate.replace("\\", "/")
+        if candidate and candidate.casefold() != "none" and not _is_placeholder_value(candidate):
+            patterns.extend(_normalize_match_pattern(candidate))
+    return patterns
 
 
 def _acceptance_review_map(text: str) -> dict[str, str]:
@@ -1332,58 +1374,53 @@ def _acceptance_review_map(text: str) -> dict[str, str]:
     }
 
 
-def check_diff_scope(
-    directory: Path,
-    report: Report,
-    *,
-    mode: str,
-    l0: bool,
-) -> None:
+def audit_git_diff(directory: Path, *, l0: bool) -> DiffAuditResult:
+    """Audit Git diff from approved Base Commit against Write Boundaries, Forbidden, and Planned Writes."""
     root = _find_project_root(directory)
     base = _git_base_commit(directory, l0=l0)
     if root is None or not (root / ".git").exists():
-        report.add(
-            "8. Git Diff Scope",
-            "WARN",
-            "Diff 未自动核验：非 Git 工作区，需 Watchdog 与 CEO 补充证据",
+        return DiffAuditResult(
+            status="warn",
+            base_commit=base,
+            business_changes=[],
+            forbidden_hits=[],
+            outside_boundary=[],
+            unplanned_in_boundary=[],
+            note="Diff 未自动核验：非 Git 工作区，需人工补充证据",
         )
-        return
     if base is None:
-        report.add(
-            "8. Git Diff Scope",
-            "WARN",
-            "Diff 未自动核验：批准 Base Commit 不是可解析的 Git 哈希",
+        return DiffAuditResult(
+            status="warn",
+            base_commit=None,
+            business_changes=[],
+            forbidden_hits=[],
+            outside_boundary=[],
+            unplanned_in_boundary=[],
+            note="Diff 未自动核验：批准 Base Commit 不是可解析的 Git 哈希",
         )
-        return
     exists = _run_git(root, "cat-file", "-e", f"{base}^{{commit}}")
     if exists.returncode != 0:
-        report.add(
-            "8. Git Diff Scope",
-            "WARN",
-            f"Diff 未自动核验：Base Commit {base} 不存在于当前仓库",
+        return DiffAuditResult(
+            status="warn",
+            base_commit=base,
+            business_changes=[],
+            forbidden_hits=[],
+            outside_boundary=[],
+            unplanned_in_boundary=[],
+            note=f"Diff 未自动核验：Base Commit {base} 不存在于当前仓库",
         )
-        return
-
     try:
         changes = _git_changes(root, base)
     except RuntimeError as exc:
-        report.add("8. Git Diff Scope", "WARN", f"Diff 未自动核验：{exc}")
-        return
-
-    manifest_path = directory / "00-ContextManifest.md"
-    manifest_text = _read(manifest_path) if manifest_path.is_file() else ""
-    manifest_commit = _normalize_value(_field_value(manifest_text, "Base Commit") or "")
-    if (
-        COMMIT_HEX_RE.fullmatch(manifest_commit)
-        and manifest_commit.lower() != base.lower()
-    ):
-        report.add(
-            "8a. Base Commit Consistency",
-            "FAIL",
-            f"Manifest={manifest_commit}，Approval={base}",
+        return DiffAuditResult(
+            status="warn",
+            base_commit=base,
+            business_changes=[],
+            forbidden_hits=[],
+            outside_boundary=[],
+            unplanned_in_boundary=[],
+            note=f"Diff 未自动核验：{exc}",
         )
-    else:
-        report.add("8a. Base Commit Consistency", "PASS", base)
 
     if l0:
         brief = _read(directory / "TaskBrief.md") if (directory / "TaskBrief.md").is_file() else ""
@@ -1398,33 +1435,98 @@ def check_diff_scope(
         for status, path in changes
         if not _workflow_artifact(path, directory.name)
     ]
-    failures: list[str] = []
+    forbidden_hits: list[str] = []
+    outside_boundary: list[str] = []
     unplanned: list[str] = []
+
     execution_path, _ = _find_latest(directory, EXEC_REPORT_PATTERN)
     report_text = _read(execution_path) if execution_path is not None else ""
-    planned = _planned_writes(report_text)
+    planned_patterns = _planned_writes(report_text)
+
     for status, path in business_changes:
         if _path_matches(path, forbidden, basename_patterns=True):
-            failures.append(f"FORBIDDEN {path}")
+            forbidden_hits.append(path)
             continue
         action = {"M": "MODIFY", "A": "CREATE", "D": "DELETE"}.get(status, "MODIFY")
         patterns = _scope_patterns(scopes, action)
         if not _path_matches(path, patterns):
-            failures.append(f"OUTSIDE {action} {path}")
+            outside_boundary.append(f"{action} {path}")
             continue
-        if path not in planned:
+        if planned_patterns and not _path_matches(path, planned_patterns):
+            unplanned.append(path)
+        elif not planned_patterns:
             unplanned.append(path)
 
-    if failures:
-        report.add("8. Git Diff Scope", "FAIL", "；".join(sorted(set(failures))))
-        return
+    if forbidden_hits or outside_boundary:
+        return DiffAuditResult(
+            status="fail",
+            base_commit=base,
+            business_changes=business_changes,
+            forbidden_hits=sorted(set(forbidden_hits)),
+            outside_boundary=sorted(set(outside_boundary)),
+            unplanned_in_boundary=sorted(set(unplanned)),
+        )
     if unplanned:
-        unique = sorted(set(unplanned))
+        return DiffAuditResult(
+            status="warn",
+            base_commit=base,
+            business_changes=business_changes,
+            forbidden_hits=[],
+            outside_boundary=[],
+            unplanned_in_boundary=sorted(set(unplanned)),
+        )
+    return DiffAuditResult(
+        status="ok",
+        base_commit=base,
+        business_changes=business_changes,
+        forbidden_hits=[],
+        outside_boundary=[],
+        unplanned_in_boundary=[],
+    )
+
+
+def check_diff_scope(
+    directory: Path,
+    report: Report,
+    *,
+    mode: str,
+    l0: bool,
+) -> None:
+    audit = audit_git_diff(directory, l0=l0)
+    if audit.note:
+        report.add("8. Git Diff Scope", "WARN", audit.note)
+        return
+
+    manifest_path = directory / "00-ContextManifest.md"
+    if manifest_path.is_file():
+        manifest_commit = _normalize_value(_field_value(_read(manifest_path), "Base Commit") or "")
+        if (
+            audit.base_commit
+            and COMMIT_HEX_RE.fullmatch(manifest_commit)
+            and manifest_commit.lower() != audit.base_commit.lower()
+        ):
+            report.add(
+                "8a. Base Commit Consistency",
+                "FAIL",
+                f"Manifest={manifest_commit}，Approval={audit.base_commit}",
+            )
+        else:
+            report.add("8a. Base Commit Consistency", "PASS", audit.base_commit or "")
+    else:
+        report.add("8a. Base Commit Consistency", "PASS", audit.base_commit or "")
+
+    if audit.status == "fail":
+        failures = [f"FORBIDDEN {p}" for p in audit.forbidden_hits] + [
+            f"OUTSIDE {p}" for p in audit.outside_boundary
+        ]
+        report.add("8. Git Diff Scope", "FAIL", "；".join(failures))
+        return
+
+    if audit.unplanned_in_boundary:
+        unique = audit.unplanned_in_boundary
         if mode == "archive":
             acceptance_path = directory / "Acceptance.md"
-            acceptance_text = (
-                _read(acceptance_path) if acceptance_path.is_file() else ""
-            )
+            acceptance_text = _read(acceptance_path) if acceptance_path.is_file() else ""
             review_map = _acceptance_review_map(acceptance_text)
             missing = [path for path in unique if review_map.get(path) != "JUSTIFIED"]
             if missing:
@@ -1437,29 +1539,31 @@ def check_diff_scope(
             report.add(
                 "8. Git Diff Scope",
                 "PASS",
-                f"{len(business_changes)} 个业务改动均在边界内，未计划项已审阅",
+                f"{len(audit.business_changes)} 个业务改动均在边界内，未计划项已审阅",
             )
         else:
             report.add(
                 "8. Git Diff Scope",
                 "WARN",
-                f"边界内未计划改动，Watchdog 需逐项审阅：{', '.join(unique)}",
+                f"边界内未计划改动，需审阅：{', '.join(unique)}",
             )
         return
+
     report.add(
         "8. Git Diff Scope",
         "PASS",
-        f"{len(business_changes)} 个业务改动均符合批准边界与 Preflight 清单",
+        f"{len(audit.business_changes)} 个业务改动均符合批准边界与 Planned Writes",
     )
 
 
 def check_context_manifest(directory: Path, report: Report, task_id: str) -> None:
+    """Optional chat-export manifest integrity check (v5.0 Agent mode is zero-copy)."""
     manifest = directory / "00-ContextManifest.md"
     if not manifest.is_file():
         report.add(
-            "2. ContextManifest + FeedDrop",
-            "FAIL",
-            "缺少 00-ContextManifest.md",
+            "2. Context Export",
+            "PASS",
+            "Agent-First 零拷贝模式（未生成可选 FeedDrop）",
         )
         return
     text = _read(manifest)
@@ -1502,12 +1606,12 @@ def check_context_manifest(directory: Path, report: Report, task_id: str) -> Non
         {path.name for path in feed.iterdir() if path.is_file()} if feed.is_dir() else set()
     )
     if not feed_files:
-        report.add("2. ContextManifest + FeedDrop", "FAIL", "FeedDrop 不存在或为空")
+        report.add("2. Context Export", "FAIL", "存在 Manifest 但 FeedDrop 不存在或为空")
     else:
         report.add(
-            "2. ContextManifest + FeedDrop",
+            "2. Context Export",
             "PASS",
-            f"Manifest 存在，FeedDrop 含 {len(feed_files)} 个文件",
+            f"Chat 导出包完整，FeedDrop 含 {len(feed_files)} 个文件",
         )
 
     baseline_text = text.split("## NeedFiles Round Index", 1)[0]
@@ -1538,9 +1642,9 @@ def check_context_manifest(directory: Path, report: Report, task_id: str) -> Non
                 hash_errors.append(f"{staged} SHA-256 不匹配")
 
     mapped_names = {staged for staged, _, _, _, _ in mappings}
-    missing_required = sorted(REQUIRED_FEED_FILES - mapped_names)
+    missing_required = sorted(REQUIRED_CHAT_FEED_FILES - mapped_names)
     missing_files = sorted(mapped_names - feed_files)
-    missing_required_files = sorted(REQUIRED_FEED_FILES - feed_files)
+    missing_required_files = sorted(REQUIRED_CHAT_FEED_FILES - feed_files)
     if missing_required or missing_files or missing_required_files or hash_errors:
         details: list[str] = []
         if missing_required:
@@ -1567,7 +1671,7 @@ def check_context_manifest(directory: Path, report: Report, task_id: str) -> Non
 def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None) -> None:
     path, count = _find_latest(directory, PLAN_FILE_PATTERN)
     if path is None:
-        report.add("4. Plan-vNN.md", "FAIL", "缺少任务书草案（0.Metadata + 14 章）")
+        report.add("4. Plan-vNN.md", "FAIL", "缺少任务书草案（0.Metadata + 6 章）")
         return
     text = _read(path)
     _check_profile_identity_text(directory, text, report, "4k")
@@ -1578,7 +1682,7 @@ def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None)
         report.add(
             "4. Plan-vNN.md",
             "PASS",
-            _latest_detail(f"{path.name}，0.Metadata + 14 章齐全", count),
+            _latest_detail(f"{path.name}，0.Metadata + 6 章齐全", count),
         )
 
     status_value = _field_value(text, "Status")
@@ -1620,10 +1724,7 @@ def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None)
         report.add("4c. 版本一致", "PASS", f"文件名与正文均为 v{plan_ver}")
 
     workflow_version = _field_value(text, "Workflow Version")
-    if (
-        workflow_version is None
-        or _normalize_value(workflow_version) != WORKFLOW_VERSION
-    ):
+    if workflow_version is None or _normalize_value(workflow_version) != WORKFLOW_VERSION:
         report.add(
             "4d. Workflow Version",
             "FAIL",
@@ -1631,6 +1732,16 @@ def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None)
         )
     else:
         report.add("4d. Workflow Version", "PASS", WORKFLOW_VERSION)
+
+    ver_mode = _plan_verification_mode(text)
+    if ver_mode not in VERIFICATION_MODES:
+        report.add(
+            "4m. Verification Mode",
+            "FAIL",
+            f"PLAN 必须声明 Verification Mode 为 MACHINE_GATE 或 AI_WATCHDOG，当前为 {ver_mode or '缺失'}",
+        )
+    else:
+        report.add("4m. Verification Mode", "PASS", ver_mode)
 
     plan_base = _plan_base_commit(text)
     if not plan_base or _is_placeholder_value(plan_base) or not _is_commit_legal(plan_base):
@@ -1642,29 +1753,32 @@ def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None)
     else:
         report.add("4i. PLAN Base Commit", "PASS", plan_base)
 
+    # Cross-check Base Commit against TaskBrief (and optional Manifest)
+    brief_path = directory / "TaskBrief.md"
+    brief_base = _normalize_value(
+        (_field_value(_read(brief_path), "Base Commit") if brief_path.is_file() else "") or ""
+    )
     manifest_path = directory / "00-ContextManifest.md"
     manifest_base = _normalize_value(
         (_field_value(_read(manifest_path), "Base Commit") if manifest_path.is_file() else "")
         or ""
     )
-    if not manifest_base or plan_base.casefold() != manifest_base.casefold():
-        report.add(
-            "4j. Manifest / PLAN Base Commit",
-            "FAIL",
-            f"Manifest={manifest_base or '缺失'}，PLAN={plan_base or '缺失'}",
-        )
+    base_mismatches: list[str] = []
+    if brief_base and _is_commit_legal(brief_base) and plan_base.casefold() != brief_base.casefold():
+        base_mismatches.append(f"TaskBrief={brief_base}，PLAN={plan_base}")
+    if manifest_base and plan_base.casefold() != manifest_base.casefold():
+        base_mismatches.append(f"Manifest={manifest_base}，PLAN={plan_base}")
+    if base_mismatches:
+        report.add("4j. Base Commit Consistency", "FAIL", "；".join(base_mismatches))
     else:
-        report.add("4j. Manifest / PLAN Base Commit", "PASS", plan_base)
+        report.add("4j. Base Commit Consistency", "PASS", plan_base)
 
-    write_items, forbidden, read_policy = _scope_from_plan(text)
+    write_items, forbidden, protected = _scope_from_plan(text)
     scope_errors: list[str] = []
     if not write_items:
         scope_errors.append("Write Boundaries 为空或含非法路径模式")
     if not forbidden:
         scope_errors.append("Forbidden 为空或含非法路径模式")
-    if "REPO_READ_ONLY_EXCEPT_SENSITIVE" not in read_policy.upper():
-        scope_errors.append("Read Policy 必须包含 REPO_READ_ONLY_EXCEPT_SENSITIVE")
-    protected = _subheading_bullets(_section_text(text, "6. File Scope"), "Protected Changes")
     if not protected:
         scope_errors.append("Protected Changes 不得为空")
     if scope_errors:
@@ -1676,35 +1790,22 @@ def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None)
             f"{len(write_items)} 条写入边界，{len(forbidden)} 条禁止项",
         )
 
-    contracts, contract_errors = _parse_plan_ac_contract(text)
+    contracts, contract_errors = _parse_plan_gate_matrix(text)
     if contract_errors:
-        report.add("4f. AC Contract", "FAIL", "；".join(contract_errors))
+        report.add("4f. Acceptance & Gate Matrix", "FAIL", "；".join(contract_errors))
     else:
-        report.add("4f. AC Contract", "PASS", f"{len(contracts)} 条 AC 分类合法")
-
-    test_plan, test_plan_errors = _parse_plan_test_plan(text)
-    contract_ids = {item["AC"] for item in contracts}
-    if set(test_plan) != contract_ids:
-        test_plan_errors.append(
-            f"AC 集合不一致：Acceptance Criteria {sorted(contract_ids)}，"
-            f"Test Plan {sorted(test_plan)}"
-        )
-    if test_plan_errors:
-        report.add("4h. Test Plan Contract", "FAIL", "；".join(test_plan_errors))
-    else:
-        report.add("4h. Test Plan Contract", "PASS", f"{len(test_plan)} 条 AC 测试映射齐全")
+        report.add("4f. Acceptance & Gate Matrix", "PASS", f"{len(contracts)} 条 AC 门禁契约合法")
 
     computer_auth = _field_value(text, "Computer-Use Authorization")
     worker_computer_use = any(
         item["Executor"] == "WORKER_COMPUTER_USE" for item in contracts
     )
     if worker_computer_use and not _computer_use_is_authorized(computer_auth):
-        missing = _computer_use_authorization_errors(computer_auth)
+        missing_cu = _computer_use_authorization_errors(computer_auth)
         report.add(
             "4g. Computer-Use Authorization",
             "FAIL",
-            "WORKER_COMPUTER_USE 授权不完整，缺少："
-            + "、".join(missing),
+            "WORKER_COMPUTER_USE 授权不完整，缺少：" + "、".join(missing_cu),
         )
     elif computer_auth is None or _is_placeholder_value(computer_auth):
         report.add(
@@ -1713,32 +1814,34 @@ def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None)
             "缺少 Computer-Use Authorization；未使用时必须明确写 NONE",
         )
     else:
-        report.add(
-            "4g. Computer-Use Authorization",
-            "PASS",
-            _normalize_value(computer_auth),
-        )
+        report.add("4g. Computer-Use Authorization", "PASS", _normalize_value(computer_auth))
 
     blueprint_mode = _plan_blueprint_mode(text)
     if blueprint_mode is None:
-        report.add("4l. Core Code Blueprint", "PASS", "未启用（兼容旧版 PLAN）")
+        report.add("4l. Core Code Blueprint", "PASS", "CONTRACT_ONLY（默认）")
     elif blueprint_mode not in BLUEPRINT_MODES:
         report.add(
             "4l. Core Code Blueprint",
             "FAIL",
-            f"Core Code Blueprint 必须为 NONE 或 LOCKED，当前为 {blueprint_mode or '空'}",
+            f"Core Code Blueprint 必须为 CONTRACT_ONLY / NONE / LOCKED，当前为 {blueprint_mode or '空'}",
         )
-    elif blueprint_mode == "NONE":
-        report.add("4l. Core Code Blueprint", "PASS", "NONE")
+    elif blueprint_mode in {"NONE", "CONTRACT_ONLY"}:
+        report.add("4l. Core Code Blueprint", "PASS", blueprint_mode)
     else:
-        bp_units, bp_errors = _parse_plan_blueprint(text)
+        bp_units, bp_errors, total_lines = _parse_plan_blueprint(text)
         if bp_errors:
             report.add("4l. Core Code Blueprint", "FAIL", "；".join(bp_errors))
+        elif total_lines > BLUEPRINT_LINE_SOFT_CAP:
+            report.add(
+                "4l. Core Code Blueprint",
+                "WARN",
+                f"LOCKED（{len(bp_units)} 个单元，共 {total_lines} 行，超过 {BLUEPRINT_LINE_SOFT_CAP} 行软上限；建议拆分或将非内核降为 CONTRACT_ONLY）",
+            )
         else:
             report.add(
                 "4l. Core Code Blueprint",
                 "PASS",
-                f"LOCKED（{len(bp_units)} 个核心单元）",
+                f"LOCKED（{len(bp_units)} 个核心单元，共 {total_lines} 行）",
             )
 
 
@@ -1784,18 +1887,14 @@ def check_approval_record(
         raw = _normalize_value(decision_match.group(1))
         normalized = re.sub(r"\s+", " ", raw.replace("_", " ")).strip().upper()
         if "/" in raw:
-            report.add(
-                "5. ApprovalRecord.md",
-                "FAIL",
-                f"Decision 含未消除选项：{raw}",
-            )
+            report.add("5. ApprovalRecord.md", "FAIL", f"Decision 含未消除选项：{raw}")
         elif normalized in APPROVAL_DECISIONS:
             report.add("5. ApprovalRecord.md", "PASS", f"Decision: {raw}")
         else:
             report.add(
                 "5. ApprovalRecord.md",
                 "FAIL",
-                "Decision 必须为 APPROVED / APPROVED_WITH_CONDITIONS / APPROVED WITH CONDITIONS",
+                "Decision 必须为 APPROVED / APPROVED WITH CONDITIONS",
             )
 
     missing: list[str] = []
@@ -1823,14 +1922,21 @@ def check_approval_record(
         report.add(
             "5a. 批准记录字段",
             "PASS",
-            "Workflow / 写入边界 / 禁止区 / Computer-Use / Base Commit / Approver / Time 齐全",
+            "Workflow / Verification Mode / 写入边界 / 禁止区 / Base Commit / Approver / Time 齐全",
         )
 
+    approval_ver_mode = _plan_verification_mode(text)
+    if approval_ver_mode not in VERIFICATION_MODES:
+        report.add(
+            "5h. Approval Verification Mode",
+            "FAIL",
+            f"Verification Mode 必须为 MACHINE_GATE 或 AI_WATCHDOG，当前 {approval_ver_mode or '缺失'}",
+        )
+    else:
+        report.add("5h. Approval Verification Mode", "PASS", approval_ver_mode)
+
     approval_task_id = _approval_task_id_value(text)
-    id_ok = (
-        approval_task_id is not None
-        and task_id_in_text(task_id, approval_task_id)
-    )
+    id_ok = approval_task_id is not None and task_id_in_text(task_id, approval_task_id)
     ver_ok = plan_ver is not None and re.search(rf"\bv{plan_ver}\b", text)
     if id_ok and ver_ok:
         report.add("5b. 批准对象一致", "PASS", f"{task_id} / v{plan_ver}")
@@ -1845,9 +1951,7 @@ def check_approval_record(
     plan_path, _ = _find_latest(directory, PLAN_FILE_PATTERN)
     plan_text = _read(plan_path) if plan_path is not None else ""
     plan_writes, plan_forbidden, _ = _scope_from_plan(plan_text)
-    approval_write_values = _approval_field_block(
-        text, "Approved Write Boundaries"
-    )
+    approval_write_values = _approval_field_block(text, "Approved Write Boundaries")
     approval_forbidden_values = _approval_field_block(text, "Explicitly Forbidden")
     approval_writes = [
         parsed
@@ -1857,8 +1961,7 @@ def check_approval_record(
     approval_forbidden = [
         parsed
         for value in (approval_forbidden_values or "").splitlines()
-        if (parsed := _parse_forbidden_item(re.sub(r"^\s*[-*]\s*", "", value)))
-        is not None
+        if (parsed := _parse_forbidden_item(re.sub(r"^\s*[-*]\s*", "", value))) is not None
     ]
     if sorted(approval_writes) != plan_writes:
         report.add(
@@ -1876,9 +1979,7 @@ def check_approval_record(
         report.add("5c. 批准写入边界", "PASS", "写入边界与禁止区同 PLAN 一致")
 
     plan_auth = _normalize_value(_field_value(plan_text, "Computer-Use Authorization") or "")
-    approval_auth = _normalize_value(
-        _field_value(text, "Computer-Use Authorization") or ""
-    )
+    approval_auth = _normalize_value(_field_value(text, "Computer-Use Authorization") or "")
     if plan_auth != approval_auth or not approval_auth:
         report.add(
             "5d. Computer-Use Authorization",
@@ -1886,15 +1987,9 @@ def check_approval_record(
             f"PLAN={plan_auth or '缺失'}，批准记录={approval_auth or '缺失'}",
         )
     else:
-        report.add(
-            "5d. Computer-Use Authorization",
-            "PASS",
-            approval_auth,
-        )
+        report.add("5d. Computer-Use Authorization", "PASS", approval_auth)
 
-    approval_workflow = _normalize_value(
-        _field_value(text, "Workflow Version") or ""
-    )
+    approval_workflow = _normalize_value(_field_value(text, "Workflow Version") or "")
     plan_workflow = _normalize_value(_field_value(plan_text, "Workflow Version") or "")
     if approval_workflow != WORKFLOW_VERSION or plan_workflow != approval_workflow:
         report.add(
@@ -1921,7 +2016,7 @@ def check_approval_record(
         report.add("5f. Approval Base Commit", "PASS", approved_base)
 
     if _plan_blueprint_mode(plan_text) == "LOCKED":
-        plan_units, _ = _parse_plan_blueprint(plan_text)
+        plan_units, _, _ = _parse_plan_blueprint(plan_text)
         expected_ids = {unit["Unit"] for unit in plan_units}
         approval_bp = _normalize_value(_field_value(text, "Core Code Blueprint") or "")
         found_ids = set(re.findall(r"BP-\d{2,}", approval_bp))
@@ -1940,7 +2035,7 @@ def check_approval_record(
         else:
             report.add("5g. Core Code Blueprint", "PASS", approval_bp)
     else:
-        report.add("5g. Core Code Blueprint", "PASS", "未启用")
+        report.add("5g. Core Code Blueprint", "PASS", "未启用 LOCKED")
 
 
 def check_execution_report(
@@ -1965,7 +2060,7 @@ def check_execution_report(
         report.add(
             "6. ExecutionReport-Axx.md",
             "PASS",
-            _latest_detail(f"{path.name}，11 节齐全", count),
+            _latest_detail(f"{path.name}，4 章精简结构齐全", count),
         )
 
     conclusion_match = CONCLUSION_LINE_RE.search(text)
@@ -2020,56 +2115,29 @@ def check_execution_report(
             _field_value(brief_text, "Computer-Use Authorization") or ""
         )
     else:
-        plan_contracts, _ = _parse_plan_ac_contract(plan_text)
+        plan_contracts, _ = _parse_plan_gate_matrix(plan_text)
         approval_path = directory / "ApprovalRecord.md"
         approval_text = _read(approval_path) if approval_path.is_file() else ""
         approved_auth = _normalize_value(
             _field_value(approval_text, "Computer-Use Authorization") or ""
         )
     plan_by_id = {item["AC"]: item for item in plan_contracts}
-    mapping, mapping_errors = _parse_report_ac_mapping(text)
+    mapping, mapping_errors = _parse_report_ac_evidence(text)
     if plan_by_id and set(mapping) != set(plan_by_id):
         mapping_errors.append(
             f"AC 集合不一致：PLAN {sorted(plan_by_id)}，报告 {sorted(mapping)}"
         )
     for ac_id, item in mapping.items():
-        evidence = _evidence_tokens(item["Evidence Type"])
-        invalid = sorted(evidence - EVIDENCE_TYPES)
-        if invalid:
-            mapping_errors.append(f"{ac_id} Evidence Type 非法：{', '.join(invalid)}")
         if _is_placeholder_value(item["Result"]) or item["Result"] not in AC_RESULTS:
             mapping_errors.append(
                 f"{ac_id} Result 必须为 {'/'.join(sorted(AC_RESULTS))}，当前 {item['Result'] or '空'}"
             )
-        if _is_placeholder_value(item["Evidence"]):
-            mapping_errors.append(f"{ac_id} Evidence 为空或占位")
-        plan_item = plan_by_id.get(ac_id)
-        if (
-            plan_item is not None
-            and plan_item["Class"] == "WORKER_AUTOMATABLE"
-            and evidence & VISUAL_EVIDENCE
-        ):
-            mapping_errors.append(
-                f"{ac_id} 自动项不得用截图、视频或观察作为主证据"
-            )
+        if _is_placeholder_value(item["Key Output / Evidence"]):
+            mapping_errors.append(f"{ac_id} Key Output / Evidence 为空或占位")
     if mapping_errors:
-        report.add("6e. AC Mapping Contract", "FAIL", "；".join(mapping_errors))
+        report.add("6e. Gate & AC Evidence", "FAIL", "；".join(mapping_errors))
     else:
-        report.add(
-            "6e. AC Mapping Contract",
-            "PASS",
-            f"{len(mapping)} 条 AC 与 PLAN 一致",
-        )
-
-    has_visual = any(
-        _evidence_tokens(item["Evidence Type"]) & VISUAL_EVIDENCE
-        for item in mapping.values()
-    )
-    visual_errors = _check_visual_evidence_notes(text) if has_visual else []
-    if visual_errors:
-        report.add("6f. Visual Evidence", "FAIL", "；".join(visual_errors))
-    elif has_visual:
-        report.add("6f. Visual Evidence", "PASS", "视觉目的、场景与期望已记录")
+        report.add("6e. Gate & AC Evidence", "PASS", f"{len(mapping)} 条 AC 与 PLAN 一致")
 
     computer_errors = _check_computer_use_record(
         text,
@@ -2078,10 +2146,10 @@ def check_execution_report(
     if computer_errors:
         report.add("6g. Computer-Use Record", "FAIL", "；".join(computer_errors))
     else:
-        report.add("6g. Computer-Use Record", "PASS", "使用状态、授权与记录一致")
+        report.add("6g. Computer-Use Record", "PASS", "使用状态与授权一致")
 
     if not l0 and _plan_blueprint_mode(plan_text) == "LOCKED":
-        plan_units, _ = _parse_plan_blueprint(plan_text)
+        plan_units, _, _ = _parse_plan_blueprint(plan_text)
         plan_bp_map = {unit["Unit"]: unit for unit in plan_units}
         fidelity_map, fidelity_errors = _parse_report_blueprint_fidelity(text)
         if plan_bp_map and set(fidelity_map) != set(plan_bp_map):
@@ -2105,30 +2173,43 @@ def check_execution_report(
         else:
             report.add("6h. Blueprint Fidelity", "PASS", f"{len(fidelity_map)} 个单元保真记录齐全")
     else:
-        report.add("6h. Blueprint Fidelity", "PASS", "未启用")
+        report.add("6h. Blueprint Fidelity", "PASS", "未启用 LOCKED")
+
+
+def _extract_ceo_decision(text: str) -> str | None:
+    signoff_sec = _section_text(text, "CEO Final Sign-off")
+    if signoff_sec:
+        val = _field_value(signoff_sec, "Decision")
+        if val is not None:
+            return _normalize_value(val)
+    match = re.search(
+        r"^(?:[-*]\s+)?(?:\*\*)?(?:用户决定|CEO Decision)(?:\*\*)?[:：][ \t]*(.+?)[ \t]*$",
+        text,
+        re.MULTILINE,
+    )
+    return _normalize_value(match.group(1)) if match else None
 
 
 def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
     path = directory / "Acceptance.md"
     if not path.is_file():
-        report.add("7. Acceptance.md", "FAIL", "缺少 CEO 验收记录")
+        report.add("7. Acceptance.md", "FAIL", "缺少 Acceptance.md（请先运行 workflow-cli.py verify）")
         return
     text = _read(path)
-    decision_match = ACCEPTANCE_DECISION_LINE_RE.search(text)
-    if decision_match is None:
-        report.add("7. Acceptance.md", "FAIL", "未找到整行用户决定/Decision")
+    decision = _extract_ceo_decision(text)
+    if decision is None:
+        report.add("7. Acceptance.md", "FAIL", "未找到 CEO Final Sign-off Decision")
+    elif "/" in decision or _is_placeholder_value(decision) or decision.upper() == "PENDING":
+        report.add("7. Acceptance.md", "FAIL", f"CEO 决定尚未签收：{decision}")
+    elif decision.upper() in ACCEPTANCE_DECISIONS:
+        report.add("7. Acceptance.md", "PASS", f"CEO 决定：{decision.upper()}")
     else:
-        decision = _normalize_value(decision_match.group(1))
-        if "/" in decision or _is_placeholder_value(decision):
-            report.add("7. Acceptance.md", "FAIL", f"决定仍有占位或选项：{decision}")
-        elif decision in ACCEPTANCE_DECISIONS:
-            report.add("7. Acceptance.md", "PASS", f"用户决定：{decision}")
-        else:
-            report.add(
-                "7. Acceptance.md",
-                "FAIL",
-                "必须为 ACCEPT / ACCEPT WITH FOLLOW-UP / REJECT",
-            )
+        report.add(
+            "7. Acceptance.md",
+            "FAIL",
+            "Decision 必须为 ACCEPT / ACCEPT WITH FOLLOW-UP / REJECT",
+        )
+
     workflow = _normalize_value(_field_value(text, "Workflow Version") or "")
     if workflow != WORKFLOW_VERSION:
         report.add(
@@ -2147,7 +2228,7 @@ def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
         l0_contract = _parse_l0_contract(brief_text)
         plan_contracts = [l0_contract] if l0_contract else []
     else:
-        plan_contracts, _ = _parse_plan_ac_contract(plan_text)
+        plan_contracts, _ = _parse_plan_gate_matrix(plan_text)
     plan_by_id = {item["AC"]: item for item in plan_contracts}
     contracts, _, errors = _parse_acceptance_contract(text)
     if plan_by_id and set(contracts) != set(plan_by_id):
@@ -2155,10 +2236,6 @@ def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
             f"AC 集合不一致：PLAN {sorted(plan_by_id)}，ACCEPTANCE {sorted(contracts)}"
         )
     for ac_id, item in contracts.items():
-        evidence = _evidence_tokens(item["Primary Evidence"])
-        invalid = sorted(evidence - EVIDENCE_TYPES)
-        if invalid:
-            errors.append(f"{ac_id} Primary Evidence 非法：{', '.join(invalid)}")
         if _is_placeholder_value(item["Result"]) or item["Result"] not in AC_RESULTS:
             errors.append(
                 f"{ac_id} Result 必须为 {'/'.join(sorted(AC_RESULTS))}，当前 {item['Result'] or '空'}"
@@ -2167,24 +2244,28 @@ def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
         if plan_item is not None:
             if item["Class"] != plan_item["Class"] or item["Executor"] != plan_item["Executor"]:
                 errors.append(f"{ac_id} Class/Executor 与 PLAN 不一致")
-            if plan_item["Class"] == "WORKER_AUTOMATABLE" and evidence & VISUAL_EVIDENCE:
-                errors.append(f"{ac_id} 自动项不得以视觉证据为主")
-    has_visual = any(
-        _evidence_tokens(item["Primary Evidence"]) & VISUAL_EVIDENCE
-        for item in contracts.values()
-    )
-    if has_visual:
-        errors.extend(
-            f"Acceptance 视觉证据：{error}"
-            for error in _check_visual_evidence_notes(text)
-        )
     if errors:
         report.add("7b. AC 验收契约", "FAIL", "；".join(errors))
     else:
         report.add("7b. AC 验收契约", "PASS", f"{len(contracts)} 条 AC 与 PLAN 一致")
 
-    if not l0 and _plan_blueprint_mode(plan_text) == "LOCKED":
-        plan_units, _ = _parse_plan_blueprint(plan_text)
+    ver_mode = _effective_verification_mode(directory, l0=l0)
+    semantic_sec = _section_text(text, "Semantic Audit (L2 Watchdog)")
+    semantic_status = _normalize_value(_field_value(semantic_sec, "Status") or "").upper()
+    if ver_mode == "AI_WATCHDOG":
+        if semantic_status not in SEMANTIC_AUDIT_VALID:
+            report.add(
+                "7d. L2 Semantic Audit",
+                "FAIL",
+                f"Verification Mode 为 AI_WATCHDOG，Semantic Audit Status 必须为 PASS / PASS WITH WARNINGS / FAIL，当前 {semantic_status or '缺失'}",
+            )
+        else:
+            report.add("7d. L2 Semantic Audit", "PASS", semantic_status)
+    else:
+        report.add("7d. L2 Semantic Audit", "PASS", f"免独立会话（{ver_mode}）")
+
+    if not l0 and _plan_blueprint_mode(plan_text) == "LOCKED" and ver_mode == "AI_WATCHDOG":
+        plan_units, _, _ = _parse_plan_blueprint(plan_text)
         expected_ids = {unit["Unit"] for unit in plan_units}
         review_map, review_errors = _parse_acceptance_blueprint_review(text)
         if expected_ids and set(review_map) != expected_ids:
@@ -2192,20 +2273,15 @@ def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
                 f"Blueprint 单元不一致：PLAN {sorted(expected_ids)}，验收 {sorted(review_map)}"
             )
         for uid, entry in review_map.items():
-            decision = entry["Decision"]
-            if decision not in BLUEPRINT_REVIEW_ENUM:
+            bp_dec = entry["Decision"]
+            if bp_dec not in BLUEPRINT_REVIEW_ENUM:
                 review_errors.append(
-                    f"{uid} Decision 必须为 INTACT / COSMETIC_ONLY / VIOLATION，当前 {decision or '空'}"
+                    f"{uid} Decision 必须为 INTACT / COSMETIC_ONLY / VIOLATION，当前 {bp_dec or '空'}"
                 )
-            elif decision == "VIOLATION":
+            elif bp_dec == "VIOLATION":
                 review_errors.append(f"{uid} 核心蓝图存在 VIOLATION 偏移")
-            evidence = entry["Evidence"]
-            if _is_placeholder_value(evidence):
+            if _is_placeholder_value(entry["Evidence"]):
                 review_errors.append(f"{uid} 缺少 Evidence")
-            else:
-                ev_tokens = _evidence_tokens(evidence)
-                if ev_tokens and ev_tokens <= VISUAL_EVIDENCE:
-                    review_errors.append(f"{uid} 核心蓝图核验不得仅使用视觉证据")
         if review_errors:
             report.add("7c. Blueprint Fidelity Review", "FAIL", "；".join(review_errors))
         else:
@@ -2215,7 +2291,7 @@ def check_acceptance(directory: Path, report: Report, l0: bool = False) -> None:
                 f"{len(review_map)} 个核心单元核验通过",
             )
     else:
-        report.add("7c. Blueprint Fidelity Review", "PASS", "未启用")
+        report.add("7c. Blueprint Fidelity Review", "PASS", "未启用 LOCKED+AI_WATCHDOG 复核")
 
 
 def check_recon_report(directory: Path, report: Report) -> None:
@@ -2228,13 +2304,13 @@ def check_recon_report(directory: Path, report: Report) -> None:
     if missing:
         report.add("3. ReconReport.md", "FAIL", f"缺少章节：{'; '.join(missing)}")
     else:
-        report.add("3. ReconReport.md", "PASS", "7 节齐全")
+        report.add("3. ReconReport.md", "PASS", "6 节齐全")
 
 
 def validate(task_dir: Path, mode: str, l0: bool = False) -> Report:
     report = Report(task_dir=str(task_dir), mode=mode, l0=l0)
     if mode not in MODES:
-        report.add("校验模式", "FAIL", f"v4.0 仅支持 {'/'.join(MODES)}")
+        report.add("校验模式", "FAIL", f"{WORKFLOW_VERSION} 仅支持 {'/'.join(MODES)}")
         return report
     if not task_dir.is_dir():
         report.add("任务目录", "FAIL", f"{task_dir} 不存在")
@@ -2291,32 +2367,30 @@ def list_required(mode: str, l0: bool = False) -> str:
             "archive": ["TaskBrief.md", "ExecutionReport-A0x.md", "Acceptance.md"],
         }
         lines = [
-            f"模式 {mode}（v4.0 L0）：Plan/ApprovalRecord/FeedDrop 可省略；"
+            f"模式 {mode}（{WORKFLOW_VERSION} L0）：Plan/ApprovalRecord/FeedDrop 可省略；"
             "若存在 PLAN，任意非 L0 计划均失败。"
         ]
         lines.extend(f"  - {item}" for item in mode_items[mode])
         return "\n".join(lines)
     common = [
-        "TaskBrief.md",
-        "00-ContextManifest.md（Workflow Version: v4.0）",
-        "FeedDrop/（非空、映射与 SHA-256 存在）",
-        "Plan-vNN.md（写入边界/AC/Test Plan）",
+        f"TaskBrief.md（4 块精简卡片，{WORKFLOW_VERSION}，含 Base Commit）",
+        "Plan-vNN.md（0.Metadata + 6 章，含 Verification Mode / Gate Matrix）",
     ]
     mode_items = {
         "planner": common,
         "worker": common + ["ApprovalRecord.md（PLAN 必须 APPROVED）"],
         "watchdog": common
-        + ["ApprovalRecord.md（PLAN 必须 APPROVED）", "ExecutionReport-A0x.md"],
+        + ["ApprovalRecord.md（PLAN 必须 APPROVED）", "ExecutionReport-A0x.md（4 章）"],
         "archive": common
         + [
             "ApprovalRecord.md（PLAN 必须 APPROVED）",
-            "ExecutionReport-A0x.md",
-            "Acceptance.md",
+            "ExecutionReport-A0x.md（4 章）",
+            "Acceptance.md（verify 底稿 + L2 语义审计[如启用] + CEO 签收）",
         ],
     }
     lines = [
-        f"模式 {mode} 必查件（v4.0；目录 ^tsk-\\d{{2,}}$，兼容旧 GD-YYYY-NNNN；"
-        "ReconReport.md 按需；watchdog/archive 自动审计 Git Diff）："
+        f"模式 {mode} 必查件（{WORKFLOW_VERSION} Agent-First 零拷贝；"
+        "FeedDrop/ReconReport 按需；watchdog/archive 自动审计 Git Diff）："
     ]
     lines.extend(f"  - {item}" for item in mode_items[mode])
     return "\n".join(lines)
@@ -2340,7 +2414,7 @@ def add_validate_arguments(parser: argparse.ArgumentParser) -> argparse.Argument
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="校验 v4.0 交接包、证据与 Diff 边界"
+        description=f"校验 {WORKFLOW_VERSION} 交接包、证据与 Diff 边界"
     )
     return add_validate_arguments(parser)
 
@@ -2358,7 +2432,7 @@ def run_validate_args(
     if args.mode not in MODES:
         hint = LEGACY_MODE_HINTS.get(args.mode)
         migration = f"；请改用 --for {hint}" if hint else ""
-        fail(f"v4.0 模式仅支持 {'/'.join(MODES)}，收到 {args.mode}{migration}")
+        fail(f"{WORKFLOW_VERSION} 模式仅支持 {'/'.join(MODES)}，收到 {args.mode}{migration}")
     if args.list:
         print(list_required(args.mode, args.l0))
         return 0

@@ -13,8 +13,8 @@ from datetime import datetime, timezone
 
 from app.domain.errors import TaskValidationError
 
-# 与交接包目录命名一致（AGENTS.md 第 6 节）
-TASK_ID_PATTERN = re.compile(r"^GD-\d{4}-\d{4}$")
+# 与任务目录命名一致（tsk-NN）
+TASK_ID_PATTERN = re.compile(r"^tsk-\d{2,}$")
 
 
 class TaskStatus(enum.Enum):
@@ -53,7 +53,7 @@ class Task:
     def __post_init__(self) -> None:
         if not TASK_ID_PATTERN.match(self.task_id):
             raise TaskValidationError(
-                f"task_id 必须符合 GD-YYYY-NNNN，实际为 {self.task_id!r}"
+                f"task_id 必须符合 tsk-NN，实际为 {self.task_id!r}"
             )
         if not self.title.strip():
             raise TaskValidationError("title 不能为空字符串")

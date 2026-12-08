@@ -1,4 +1,4 @@
-"""Unified CLI and minimal wizard dispatcher for Agent Workflow Kit v4.0."""
+"""Unified CLI and minimal wizard dispatcher for Agent Workflow Kit v5.0."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from .lifecycle import (
     read_reinstall_seed,
     reinstall_workflow,
     remaining_legacy_files,
+    remaining_v4_legacy_files,
     remove_workflow,
 )
 from .lockfile import PROFILE_PATH, legacy_context_error, read_lock, read_profile
@@ -38,6 +39,7 @@ from .status import doctor_project, project_status
 from .task_new import add_new_task_arguments, run_new_task_args
 from .ui import Palette, resolve_enabled
 from .validate_handover import add_validate_arguments, run_validate_args
+from .verify import add_verify_arguments, run_verify_args
 
 
 class _CliParser(argparse.ArgumentParser):
@@ -186,6 +188,13 @@ def _emit(
             print(
                 pal.warn(
                     f"旧版 AI_Context/ 仍有 {len(payload['legacy_preserved'])} 个自定义文件已保留，请按需迁移"
+                )
+            )
+        if payload.get("v4_migrated_legacy"):
+            print(
+                pal.warn(
+                    f"旧版 v4 自定义文档已移入 AgentContext/Workflow/LegacyV4/（{len(payload['v4_migrated_legacy'])} 个），"
+                    "请按 docs/MigrationV4ToV5.md 回填至 AgentContext/Knowledge/ 后清理"
                 )
             )
         if payload.get("skipped"):
@@ -708,6 +717,9 @@ def _reinstall_command(args: argparse.Namespace, palette: Palette) -> int:
     legacy_preserved = remaining_legacy_files(project)
     if legacy_preserved:
         payload["legacy_preserved"] = legacy_preserved
+    v4_migrated = remaining_v4_legacy_files(project)
+    if v4_migrated:
+        payload["v4_migrated_legacy"] = v4_migrated
     if result.git_lfs:
         payload["git_lfs_local_configured"] = _configure_git_lfs(
             project, palette, as_json=args.json
@@ -1278,10 +1290,10 @@ def _build_parser() -> argparse.ArgumentParser:
     profile_init.add_argument("--id", required=True)
     profile_init.add_argument("--json", action="store_true")
 
-    new_task_parser = subparsers.add_parser("new-task", help="新建 tsk-NN 任务目录并生成简报")
+    new_task_parser = subparsers.add_parser("new-task", help="新建 tsk-NN 任务并登记 ProjectBoard")
     add_new_task_arguments(new_task_parser)
 
-    stage_parser = subparsers.add_parser("stage", help="生成 FeedDrop 与补料轮")
+    stage_parser = subparsers.add_parser("stage", help="按需导出网页端 Chat 投喂包（--chat）")
     add_stage_arguments(stage_parser)
 
     validate_parser = subparsers.add_parser("validate", help="校验交接包与 Diff 边界")
@@ -1290,7 +1302,10 @@ def _build_parser() -> argparse.ArgumentParser:
     approve_parser = subparsers.add_parser("approve", help="CEO 审批最新 Plan 并生成 ApprovalRecord")
     add_approve_arguments(approve_parser)
 
-    accept_parser = subparsers.add_parser("accept", help="CEO 终审签收并标记人工 AC")
+    verify_parser = subparsers.add_parser("verify", help="0-Token 实跑门禁与 Diff 审计并生成 Acceptance")
+    add_verify_arguments(verify_parser)
+
+    accept_parser = subparsers.add_parser("accept", help="CEO 终审签收并自动更新看板与 Metrics")
     add_accept_arguments(accept_parser)
     return parser
 
@@ -1360,6 +1375,8 @@ def dispatch_args(
             return run_validate_args(args, error_fn=parser.error)
         if args.command == "approve":
             return run_approve_args(args)
+        if args.command == "verify":
+            return run_verify_args(args)
         if args.command == "accept":
             return run_accept_args(args)
     except DoctorError as exc:

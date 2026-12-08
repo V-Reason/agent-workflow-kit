@@ -1,22 +1,54 @@
-"""Create a new tsk-NN task directory and prefill TaskBrief.md."""
+"""Create a new tsk-NN task directory, prefill TaskBrief.md with Base Commit, and update ProjectBoard.md."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
 from . import WORKFLOW_VERSION
 from .errors import UsageError
-from .lockfile import legacy_context_error
+from .ledger import upsert_board_ticket
+from .lockfile import LOCK_PATH, PROFILE_PATH, legacy_context_error
 from .task_id import next_task_id
 from .validate_handover import _load_profile_identity
 
 
 def _now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _detect_base_commit(project_root: Path, created_at: str) -> tuple[str, str]:
+    """Return (branch_name, base_commit_or_timestamp)."""
+    if not (project_root / ".git").exists():
+        return "-", f"{created_at}（非 Git 工作区，可恢复副本时间）"
+    env = os.environ.copy()
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    head = subprocess.run(
+        ["git", "-C", str(project_root), "rev-parse", "HEAD"],
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+        env=env,
+    )
+    branch_proc = subprocess.run(
+        ["git", "-C", str(project_root), "rev-parse", "--abbrev-ref", "HEAD"],
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+        env=env,
+    )
+    branch = branch_proc.stdout.strip() if branch_proc.returncode == 0 and branch_proc.stdout.strip() else "main"
+    commit = head.stdout.strip()
+    if head.returncode == 0 and commit:
+        return branch, commit
+    return branch, f"{created_at}（Git 仓库无提交，可恢复副本时间）"
 
 
 def _replace_field_line(text: str, key: str, value: str) -> str:
@@ -32,6 +64,7 @@ def _build_standard_brief(
     task_id: str,
     project_profile: str,
     profile_hash: str,
+    base_commit: str,
     created_at: str,
     title: str | None,
 ) -> str:
@@ -41,11 +74,21 @@ def _build_standard_brief(
     text = _replace_field_line(text, "Workflow Version", WORKFLOW_VERSION)
     text = _replace_field_line(text, "Project Profile", project_profile)
     text = _replace_field_line(text, "Profile Hash", profile_hash)
+    if re.search(r"^Base Commit[:：]", text, re.MULTILINE):
+        text = _replace_field_line(text, "Base Commit", base_commit)
+    else:
+        text = re.sub(
+            r"^(Profile Hash[:：].*)$",
+            rf"\1\nBase Commit: {base_commit}",
+            text,
+            count=1,
+            flags=re.MULTILINE,
+        )
     if re.search(r"^Created At[:：]", text, re.MULTILINE):
         text = _replace_field_line(text, "Created At", created_at)
     else:
         text = re.sub(
-            r"^(Profile Hash[:：].*)$",
+            r"^(Base Commit[:：].*)$",
             rf"\1\nCreated At: {created_at}",
             text,
             count=1,
@@ -69,18 +112,19 @@ def _build_l0_brief(
     task_id: str,
     project_profile: str,
     profile_hash: str,
+    base_commit: str,
     created_at: str,
     title: str | None,
 ) -> str:
     title_suffix = f" — {title.strip()}" if title and title.strip() else ""
-    objective = title.strip() if title and title.strip() else "<命令> exit 0"
+    objective = title.strip() if title and title.strip() else "`<命令>`"
     return (
         f"# TASK BRIEF (L0) — {task_id}{title_suffix}\n\n"
-        f"Task ID: {task_id} / Task Level: L0 / Workflow Version: {WORKFLOW_VERSION} / Base Commit: <待填 commit>\n"
+        f"Task ID: {task_id} / Task Level: L0 / Workflow Version: {WORKFLOW_VERSION} / Base Commit: {base_commit}\n"
         f"Project Profile: {project_profile}\n"
         f"Profile Hash: {profile_hash}\n"
         f"Created At: {created_at}\n"
-        f"目标与验收: WORKER_AUTOMATABLE / WORKER / TEST_RESULT / {objective}\n"
+        f"目标与验收: WORKER_AUTOMATABLE / WORKER / {objective}\n"
         "文件边界: MODIFY `<path>`; FORBIDDEN `<path>`; Computer-Use Authorization: NONE\n"
     )
 
@@ -91,7 +135,7 @@ def create_task(
     title: str | None = None,
     l0: bool = False,
 ) -> dict[str, object]:
-    """Allocate the next tsk-NN directory and write prefilled TaskBrief.md."""
+    """Allocate the next tsk-NN directory, write prefilled TaskBrief.md, and register in ProjectBoard.md."""
     root = project.resolve()
     if not root.is_dir():
         raise UsageError(f"项目目录不存在：{root}")
@@ -102,7 +146,7 @@ def create_task(
     identity = _load_profile_identity(tasks_dir)
     if identity is None:
         raise UsageError(
-            "项目缺少合法 v4.0 WorkflowProfile.toml / WorkflowLock.toml，请先运行 create 或 attach"
+            f"项目缺少合法 {WORKFLOW_VERSION} {PROFILE_PATH} / {LOCK_PATH}，请先运行 create 或 attach"
         )
     project_profile, profile_hash = identity
 
@@ -123,11 +167,13 @@ def create_task(
         raise UsageError(f"任务目录已存在（并发冲突）：{task_dir}") from exc
 
     created_at = _now_iso()
+    branch, base_commit = _detect_base_commit(root, created_at)
     if l0:
         brief_text = _build_l0_brief(
             task_id=task_id,
             project_profile=project_profile,
             profile_hash=profile_hash,
+            base_commit=base_commit,
             created_at=created_at,
             title=title,
         )
@@ -137,12 +183,25 @@ def create_task(
             task_id=task_id,
             project_profile=project_profile,
             profile_hash=profile_hash,
+            base_commit=base_commit,
             created_at=created_at,
             title=title,
         )
 
     brief_path = task_dir / "TaskBrief.md"
     brief_path.write_text(brief_text, encoding="utf-8")
+
+    # Auto-register in ProjectBoard.md (0-token mechanical ledger)
+    upsert_board_ticket(
+        root,
+        task_id=task_id,
+        level="L0" if l0 else "L1",
+        status="EXECUTING" if l0 else "PLANNING",
+        branch=branch if l0 else f"ai/{task_id}",
+        plan_version="L0-mini" if l0 else "-",
+        modules="-",
+        summary=(title.strip() if title and title.strip() else "待补充简报"),
+    )
 
     rel_task_dir = task_dir.relative_to(root).as_posix()
     return {
@@ -152,6 +211,7 @@ def create_task(
         "task_dir": str(task_dir),
         "relative_task_dir": rel_task_dir,
         "brief_path": str(brief_path),
+        "base_commit": base_commit,
         "project_profile": project_profile,
         "profile_hash": profile_hash,
         "created_at": created_at,
@@ -183,9 +243,9 @@ def run_new_task_args(args: argparse.Namespace) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     rel = result["relative_task_dir"]
-    print(f"已创建任务：{result['task_id']} -> {rel}/TaskBrief.md")
+    print(f"已创建任务：{result['task_id']} -> {rel}/TaskBrief.md（已自动登记 ProjectBoard.md）")
     if result["l0"]:
-        print(f"下一步：补充 Base Commit 与文件边界后运行 validate {rel} --l0 --for archive")
+        print(f"下一步：补充文件边界后派 Worker 施工，完成后运行 verify {rel} --l0")
     else:
-        print(f"下一步：填写 TaskBrief.md 后运行 stage {rel}")
+        print(f"下一步：填写 TaskBrief.md 后直接交 Planner 出 Plan-v01.md（无需运行 stage）")
     return 0

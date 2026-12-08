@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None, service: TaskService | None = None) -> i
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_add = sub.add_parser("add", help="登记新任务")
-    p_add.add_argument("task_id", help="任务编号，格式 GD-YYYY-NNNN")
+    p_add.add_argument("task_id", help="任务编号，格式 tsk-NN")
     p_add.add_argument("title", help="任务标题")
     p_add.add_argument("--level", type=int, default=1, help="复杂度 0-3，对齐 L0-L3")
 

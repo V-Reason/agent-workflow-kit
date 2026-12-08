@@ -1,37 +1,52 @@
-# ACCEPTANCE — 验收回执模板（第 12 章）
+# ACCEPTANCE — tsk-NN
 
-> 使用：Watchdog（独立于 Worker）生成事实部分；最终决定由 CEO 作出（推荐用 `python scripts/workflow-cli.py accept AgentContext/Tasks/tsk-NN --decision ...` 签收）。
+> 由 `python scripts/workflow-cli.py verify AgentContext/Tasks/tsk-NN` 零 Token 自动生成机器事实底稿；L2/R2+ 由独立 Watchdog 追加增量语义审计；最终由 CEO 运行 `workflow-cli.py accept` 签收。
 
-Task ID: tsk-NN / 验收人: <Watchdog> / 时间: <YYYY-MM-DD HH:MM 时区>
-Workflow Version: v4.0
-验证层次: V0–V5 实际执行项：<列出>
+Task ID: tsk-NN / Plan Version: vNN / Workflow Version: v5.0
+Verification Mode: MACHINE_GATE
+Verified At: <YYYY-MM-DDTHH:MM:SS+08:00>
+Base Commit: <commit>
 
-| AC | Class | Executor | Expected | Result | Primary Evidence |
-| --- | --- | --- | --- | --- | --- |
-| AC-01 | WORKER_AUTOMATABLE | WORKER | <任务书原文> | <PASS / FAIL / NOT RUN / BLOCKED / NOT APPLICABLE> | <TEST_RESULT+LOG / DIFF / HASH> |
-| AC-02 | CEO_MANUAL_ACCEPTANCE | CEO | <人工验收项> | <结果> | <OBSERVATION / SCREENSHOT / VIDEO> |
+## Machine Gate Results
 
-视觉证据仅在无法稳定文本断言时使用，并记录：
-- Visual Purpose: <观察目的>
-- Visual Scenario: <执行场景>
-- Visual Expected: <期望结果>
+| AC | Class | Executor | Command | Exit Code | Result | Output Summary |
+| --- | --- | --- | --- | --- | --- | --- |
+| AC-01 | WORKER_AUTOMATABLE | WORKER | `<命令>` | 0 | PASS | <摘要> |
+| AC-02 | CEO_MANUAL_ACCEPTANCE | CEO | MANUAL | - | MANUAL | 待 CEO 签收 |
 
-## Unplanned Change Review
+## Diff & Boundary Audit
+
+- Base Commit: <commit>
+- Changed Business Files: 0
+- Boundary Violations: 0
+- Forbidden Hits: 0
+
+### Unplanned Change Review
 
 | Path | Decision | Reason |
 | --- | --- | --- |
 | none | NOT APPLICABLE | 无边界内未计划改动 |
 
-未解决问题与警告:
-- <逐条列出；无则写 none>
+Machine Gate Verdict: PASS
 
-Watchdog 结论建议: PASS / PASS WITH WARNINGS / FAIL
-用户决定: ACCEPT / ACCEPT WITH FOLLOW-UP / REJECT
-后续动作: <FOLLOW-UP 转新任务；REJECT 按 v4.0 第 13 章处理；ACCEPTED 后 24h 内提交上下文回写提案>
+## Semantic Audit (L2 Watchdog)
 
-<!-- 可选：当 Plan 声明 Core Code Blueprint: LOCKED 时，增加以下章节：
-## Blueprint Fidelity Review
+- Status: NOT REQUIRED (MACHINE_GATE)
+- Auditor: N/A
+- Blueprint Fidelity: N/A
+- Test Integrity: N/A
+- Runtime & Lifecycle Risks: N/A
+
+<!-- 当 Verification Mode: AI_WATCHDOG 且 Core Code Blueprint: LOCKED 时由 Watchdog 补充：
+### Blueprint Fidelity Review
 | Unit | Decision | Evidence |
 | --- | --- | --- |
 | BP-01 | INTACT / COSMETIC_ONLY / VIOLATION | DIFF + TEST_RESULT |
 -->
+
+## CEO Final Sign-off
+
+- Decision: PENDING
+- Signed At: <待 CEO accept 填写>
+- Signer: <待 CEO accept 填写>
+- Note: <待填写>

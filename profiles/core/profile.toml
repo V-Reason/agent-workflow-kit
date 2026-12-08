@@ -1,23 +1,30 @@
 schema_version = 1
 id = "core"
-version = "4.1.0"
+version = "5.0.0"
 display_name = "Core Workflow"
-description = "v4.0 通用工作流、脚本、任务凭证、项目技能与持久化上下文"
+description = "v5.0 四域分层工作流、脚本、7 正交技能、精简任务凭证与知识库骨架"
 requires = []
 conflicts = []
 required_paths = [
   "AGENTS.md",
   "AgentContext/ProjectBoard.md",
+  "AgentContext/Workflow/RoleModelPolicy.md",
+  "AgentContext/Workflow/Metrics.md",
+  "AgentContext/Knowledge/Architecture.md",
+  "AgentContext/Knowledge/ModuleMap.md",
+  "AgentContext/Knowledge/BuildAndTest.md",
   "AgentContext/Tasks/Templates/TaskBrief.md",
+  "AgentContext/Tasks/Templates/Plan-v01.md",
   "scripts/workflow-cli.py",
   "scripts/workflow_kit/stage_context.py",
   "scripts/workflow_kit/validate_handover.py",
+  "scripts/workflow_kit/verify.py",
   ".agents/skills/worker-engine/SKILL.md",
 ]
 recommended_gates = [
   "python scripts/workflow-cli.py doctor .",
-  "python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01",
   "python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for planner",
+  "python scripts/workflow-cli.py verify AgentContext/Tasks/tsk-01",
 ]
 
 [detection]
@@ -57,12 +64,6 @@ target = "AgentContext/Tasks/.gitkeep"
 ownership = "SEEDED"
 
 [[actions]]
-type = "copy_file"
-source = "files/AgentContext/Evidence/.gitkeep"
-target = "AgentContext/Evidence/.gitkeep"
-ownership = "SEEDED"
-
-[[actions]]
 type = "managed_block"
 source = "blocks/AGENTS.md"
 target = "AGENTS.md"
@@ -88,60 +89,48 @@ ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AgentContext/ProjectOverview.md"
-target = "AgentContext/ProjectOverview.md"
+source = "files/AgentContext/Workflow/RoleModelPolicy.md"
+target = "AgentContext/Workflow/RoleModelPolicy.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AgentContext/Architecture.md"
-target = "AgentContext/Architecture.md"
+source = "files/AgentContext/Workflow/Metrics.md"
+target = "AgentContext/Workflow/Metrics.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AgentContext/ModuleMap.md"
-target = "AgentContext/ModuleMap.md"
+source = "files/AgentContext/Knowledge/Architecture.md"
+target = "AgentContext/Knowledge/Architecture.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AgentContext/Dependencies.md"
-target = "AgentContext/Dependencies.md"
+source = "files/AgentContext/Knowledge/ModuleMap.md"
+target = "AgentContext/Knowledge/ModuleMap.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AgentContext/BuildAndTest.md"
-target = "AgentContext/BuildAndTest.md"
+source = "files/AgentContext/Knowledge/BuildAndTest.md"
+target = "AgentContext/Knowledge/BuildAndTest.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AgentContext/CodingStandards.md"
-target = "AgentContext/CodingStandards.md"
+source = "files/AgentContext/Knowledge/Dependencies.md"
+target = "AgentContext/Knowledge/Dependencies.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AgentContext/KnownIssues.md"
-target = "AgentContext/KnownIssues.md"
+source = "files/AgentContext/Knowledge/DecisionLog.md"
+target = "AgentContext/Knowledge/DecisionLog.md"
 ownership = "SEEDED"
 
 [[actions]]
 type = "copy_file"
-source = "files/AgentContext/DecisionLog.md"
-target = "AgentContext/DecisionLog.md"
-ownership = "SEEDED"
-
-[[actions]]
-type = "copy_file"
-source = "files/AgentContext/Metrics.md"
-target = "AgentContext/Metrics.md"
-ownership = "SEEDED"
-
-[[actions]]
-type = "copy_file"
-source = "files/AgentContext/AgentReadme.md"
-target = "AgentContext/AgentReadme.md"
+source = "files/AgentContext/Knowledge/KnownIssues.md"
+target = "AgentContext/Knowledge/KnownIssues.md"
 ownership = "SEEDED"

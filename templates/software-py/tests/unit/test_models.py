@@ -8,7 +8,7 @@ from app.domain.errors import TaskValidationError
 from app.domain.models import Task, TaskStatus
 
 
-def _make(task_id: str = "GD-2026-0001", title: str = "示例任务", level: int = 1) -> Task:
+def _make(task_id: str = "tsk-01", title: str = "示例任务", level: int = 1) -> Task:
     return Task(task_id=task_id, title=title, level=level)
 
 
@@ -16,11 +16,11 @@ def _make(task_id: str = "GD-2026-0001", title: str = "示例任务", level: int
     ("task_id", "title", "level"),
     [
         ("BAD-1", "x", 1),
-        ("GD-26-01", "x", 1),
-        ("gd-2026-0001", "x", 1),
-        ("GD-2026-0001", "   ", 1),
-        ("GD-2026-0001", "x", -1),
-        ("GD-2026-0001", "x", 4),
+        ("tsk-1", "x", 1),
+        ("TSK-01", "x", 1),
+        ("tsk-01", "   ", 1),
+        ("tsk-01", "x", -1),
+        ("tsk-01", "x", 4),
     ],
 )
 def test_task_validation_rejects_bad_fields(task_id: str, title: str, level: int) -> None:

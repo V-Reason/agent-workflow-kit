@@ -1,11 +1,23 @@
-# Agent Workflow Kit v4.0 托管规则
+# Agent Workflow Kit v5.0 托管宪法
 
-> 本段由 `scripts/workflow-cli.py` 托管。可在标记外添加项目规则，不要手工编辑标记内内容。
+> 本段由 `scripts/workflow-cli.py` 托管（去厂商化、≤100 行）。可在标记外补充项目规则，勿手工修改标记内内容。
 
-- 工作流版本：`v4.0`。
-- 标准 L1/L2 必须经过 STAGING、HUMAN_APPROVAL、EXECUTING、独立 WATCHDOG_VERIFY 和 CEO_ACCEPTANCE。
-- Worker 写入必须命中批准的 Write Boundaries，且不得命中 Forbidden。
-- 任务事实源：`AgentContext/Tasks/<Task ID>/`、`AgentContext/ProjectBoard.md` 与 `AgentContext/WorkflowLock.toml`。
-- Git commit、merge、push、tag、reset 只有 CEO 明确授权后才能执行。
-- 未实际运行的编译、测试或审计不得写成 PASS。
-- 项目技能位于 `.agents/skills/`；按阶段加载，施工期只加载 `worker-engine`。
+## 最高安全红线
+
+1. **CEO 终审权**：计划批准（`approve`）与最终签收（`accept`）归 CEO；AI 严禁调用。
+2. **批准边界施工**：Worker 仅可修改 `ApprovalRecord.md` 批准的 `Write Boundaries`，严禁命中 `Forbidden` 或越权修改依赖/配置/公共接口/序列化/资产（Protected Changes）。
+3. **机器证据唯一**：仅真实命令、退出码、测试输出与 `git diff` 有效；禁止伪造 PASS、删减或弱化既有断言。
+4. **Git 默认只读**：`commit / merge / push / tag / reset` 须 CEO 明确授权；禁止未授权 Computer-Use（须 `AUTHORIZED: TARGET=...; ACTIONS=...; SCOPE=...` 三段齐全）。
+
+## 四域物理目录（Agent-First 零拷贝）
+
+- `AgentContext/ProjectBoard.md`：唯一动态台账（`Attention Queue` + `Ticket Index`，由 CLI 自动维护）。
+- `AgentContext/Workflow/`：`WorkflowProfile.toml`、`WorkflowLock.toml`、`RoleModelPolicy.md`、`Metrics.md`。
+- `AgentContext/Knowledge/`：6 静态文档（`Architecture`、`ModuleMap`、`BuildAndTest`、`Dependencies`、`DecisionLog`、`KnownIssues`）；严禁写入任务进度。
+- `AgentContext/Tasks/`：`Templates/` 与 `tsk-NN/` 事务凭证；默认不生成 `FeedDrop/`，网页端按需 `stage --chat`。
+
+## 角色读取边界与双层门禁
+
+- **技能**：位于 `.agents/skills/`（7 个正交技能）；Worker 施工期独载 `worker-engine`，**禁读** `Workflow/*`、`Knowledge/DecisionLog.md`、`ProjectBoard.md` 及其他历史 `Tasks/*`。
+- **流程**：`new-task` → Planner（`0+6` Plan，默认 `CONTRACT_ONLY`）→ CEO `approve` → Worker（`A01–A03`，4 章报告只引 `AC-ID`）→ CLI `verify`（0-Token 实跑门禁 + Diff 审计）→ L2 按需独立 Watchdog 语义审计 → CEO `accept`（自动刷看板与 Metrics）。
+- **核心命令**：`new-task` / `validate --for planner|worker|watchdog|archive` / `approve [--watchdog|--no-watchdog]` / `verify` / `accept` / `stage --chat` / `doctor`。

@@ -10,12 +10,17 @@ namespace AgentWorkflow.EditorTools
         private static readonly string[] RequiredFiles =
         {
             "AGENTS.md",
-            "AgentContext/WorkflowProfile.toml",
-            "AgentContext/WorkflowLock.toml",
             "AgentContext/ProjectBoard.md",
+            "AgentContext/Workflow/WorkflowProfile.toml",
+            "AgentContext/Workflow/WorkflowLock.toml",
+            "AgentContext/Workflow/RoleModelPolicy.md",
+            "AgentContext/Workflow/Metrics.md",
+            "AgentContext/Knowledge/Architecture.md",
+            "AgentContext/Knowledge/BuildAndTest.md",
             "scripts/workflow-cli.py",
             "scripts/workflow_kit/stage_context.py",
             "scripts/workflow_kit/validate_handover.py",
+            "scripts/workflow_kit/verify.py",
             ".agents/skills/worker-engine/SKILL.md",
         };
 
@@ -46,10 +51,10 @@ namespace AgentWorkflow.EditorTools
             var skillCount = Directory.Exists(skillRoot)
                 ? Directory.GetDirectories(skillRoot).Length
                 : 0;
-            if (skillCount != 8)
+            if (skillCount != 7)
             {
                 failures++;
-                Debug.LogError($"[AgentWorkflow] 技能数量应为 8，实际为 {skillCount}。");
+                Debug.LogError($"[AgentWorkflow] v5.0 技能数量应为 7，实际为 {skillCount}。");
             }
 
             if (failures == 0)

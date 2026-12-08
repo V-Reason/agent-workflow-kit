@@ -13,12 +13,19 @@ from typing import Iterable
 from .assembly import AssemblyResult, apply_changes, assemble_project
 from .errors import UsageError
 from .lockfile import (
+    CONFLICTS_PATH,
     LEGACY_DIR,
     LEGACY_LOCK_PATH,
     LEGACY_PROFILE_PATH,
+    LEGACY_V4_CONFLICTS_PATH,
+    LEGACY_V4_LOCK_PATH,
+    LEGACY_V4_PROFILE_PATH,
     LOCK_PATH,
     PROFILE_PATH,
+    ManagedFileRecord,
     ProjectProfile,
+    SeededFileRecord,
+    WorkflowLock,
     read_lock,
 )
 from .merge import (
@@ -31,6 +38,20 @@ from .merge import (
 )
 
 WORKFLOW_CONTEXT_DIR = "AgentContext"
+LEGACY_V4_STAGE_DIR = "AgentContext/Workflow/LegacyV4"
+V4_FLAT_DOCS: tuple[str, ...] = (
+    "AgentContext/Architecture.md",
+    "AgentContext/ModuleMap.md",
+    "AgentContext/BuildAndTest.md",
+    "AgentContext/Dependencies.md",
+    "AgentContext/DecisionLog.md",
+    "AgentContext/KnownIssues.md",
+    "AgentContext/Metrics.md",
+    "AgentContext/ProjectOverview.md",
+    "AgentContext/CodingStandards.md",
+    "AgentContext/AgentReadme.md",
+)
+OBSOLETE_SKILL_DIRS: tuple[str, ...] = ("task-brief-writer",)
 KNOWN_SKILL_DIRS: tuple[str, ...] = (
     "secretary-router",
     "planner-orchestrator",
@@ -131,7 +152,7 @@ def _has_managed_markers(path: Path) -> bool:
 
 def _load_lock_entries(project_root: Path) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
-    for rel in (LOCK_PATH, LEGACY_LOCK_PATH):
+    for rel in (LOCK_PATH, LEGACY_V4_LOCK_PATH, LEGACY_LOCK_PATH):
         path = project_root / rel
         if not path.is_file():
             continue
@@ -145,12 +166,68 @@ def _load_lock_entries(project_root: Path) -> list[dict[str, object]]:
     return entries
 
 
+def _read_lock_file_best_effort(lock_file: Path) -> WorkflowLock | None:
+    """Parse a v5 or v4 WorkflowLock.toml for reinstall obsolete-artifact cleanup."""
+    if not lock_file.is_file():
+        return None
+    try:
+        data = tomllib.loads(lock_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    files: list[ManagedFileRecord] = []
+    for item in data.get("managed_files", []):
+        if not isinstance(item, dict) or "path" not in item or "ownership" not in item:
+            continue
+        files.append(
+            ManagedFileRecord(
+                path=str(item["path"]),
+                ownership=str(item["ownership"]),
+                sha256=str(item.get("sha256", "")),
+                fragment_sha256=(
+                    str(item["fragment_sha256"])
+                    if item.get("fragment_sha256") is not None
+                    else None
+                ),
+                block_id=(
+                    str(item["block_id"]) if item.get("block_id") is not None else None
+                ),
+                layers=tuple(str(v) for v in item.get("layers", [])),
+            )
+        )
+    seeded_files: list[SeededFileRecord] = []
+    for item in data.get("seeded_files", []):
+        if not isinstance(item, dict) or "path" not in item or "sha256" not in item:
+            continue
+        seeded_files.append(
+            SeededFileRecord(
+                path=str(item["path"]),
+                sha256=str(item["sha256"]),
+                layers=tuple(str(v) for v in item.get("layers", [])),
+            )
+        )
+    layers = tuple(str(v) for v in data.get("layers", []))
+    layer_versions = tuple(str(v) for v in data.get("layer_versions", []))
+    return WorkflowLock(
+        kit_version=str(data.get("kit_version", "")),
+        workflow_version=str(data.get("workflow_version", "")),
+        project_name=str(data.get("project_name", "")),
+        profile_hash=str(data.get("profile_hash", "")),
+        layers=layers,
+        layer_versions=layer_versions,
+        files=tuple(files),
+        seeded_files=tuple(seeded_files),
+    )
+
+
 def _is_preserved_context_file(rel: str) -> bool:
     normalized = normalize_relpath(rel)
     if normalized in {
         PROFILE_PATH,
         LOCK_PATH,
-        f"{WORKFLOW_CONTEXT_DIR}/WorkflowConflicts.md",
+        CONFLICTS_PATH,
+        LEGACY_V4_PROFILE_PATH,
+        LEGACY_V4_LOCK_PATH,
+        LEGACY_V4_CONFLICTS_PATH,
         LEGACY_PROFILE_PATH,
         LEGACY_LOCK_PATH,
         f"{LEGACY_DIR}/WORKFLOW_CONFLICTS.md",
@@ -375,9 +452,9 @@ def remove_workflow(
 
 
 def read_reinstall_seed(project_root: Path) -> ProjectProfile | None:
-    """Best-effort profile extraction from WorkflowProfile.toml or legacy WORKFLOW_PROFILE.toml."""
+    """Best-effort profile extraction from v5 WorkflowProfile.toml, v4 flat, or v3 AI_Context."""
     root = project_root.resolve()
-    for rel in (PROFILE_PATH, LEGACY_PROFILE_PATH):
+    for rel in (PROFILE_PATH, LEGACY_V4_PROFILE_PATH, LEGACY_PROFILE_PATH):
         path = root / rel
         if not path.is_file():
             continue
@@ -479,6 +556,57 @@ def remaining_legacy_files(project_root: Path) -> list[str]:
     return _iter_tree_relpaths(project_root.resolve(), LEGACY_DIR)
 
 
+def remaining_v4_legacy_files(project_root: Path) -> list[str]:
+    """Return any migrated v4 flat context files staged in Workflow/LegacyV4/."""
+    return _iter_tree_relpaths(project_root.resolve(), LEGACY_V4_STAGE_DIR)
+
+
+def _plan_v4_flat_migration(
+    root: Path,
+    v4_lock: WorkflowLock | None,
+) -> tuple[dict[str, bytes], set[str]]:
+    """Stage user-customized v4 flat docs under Workflow/LegacyV4/ and clean obsolete v4 root files."""
+    if not (
+        (root / LEGACY_V4_PROFILE_PATH).is_file()
+        or (root / LEGACY_V4_LOCK_PATH).is_file()
+    ):
+        return {}, set()
+
+    staged_moves: dict[str, bytes] = {}
+    deletions: set[str] = set()
+
+    for rel in (
+        LEGACY_V4_PROFILE_PATH,
+        LEGACY_V4_LOCK_PATH,
+        LEGACY_V4_CONFLICTS_PATH,
+        "AgentContext/Evidence/.gitkeep",
+    ):
+        if (root / rel).is_file():
+            deletions.add(rel)
+
+    unmodified_hashes: dict[str, set[str]] = {}
+    if v4_lock is not None:
+        for seeded in v4_lock.seeded_files:
+            unmodified_hashes.setdefault(seeded.path, set()).add(seeded.sha256)
+        for managed in v4_lock.files:
+            unmodified_hashes.setdefault(managed.path, set()).add(managed.sha256)
+
+    for rel in V4_FLAT_DOCS:
+        candidate = root / rel
+        if not candidate.is_file():
+            continue
+        raw = candidate.read_bytes()
+        current_sha = sha256_bytes(raw)
+        known_shas = unmodified_hashes.get(rel, set())
+        deletions.add(rel)
+        if current_sha in known_shas:
+            continue
+        dest_rel = f"{LEGACY_V4_STAGE_DIR}/{candidate.name}"
+        staged_moves[dest_rel] = raw
+
+    return staged_moves, deletions
+
+
 def reinstall_workflow(
     *,
     kit_root: Path,
@@ -496,7 +624,7 @@ def reinstall_workflow(
     dry_run: bool = False,
     allow_dirty: bool = False,
 ) -> tuple[AssemblyResult, Path | None]:
-    """Perform a clean reinstall over an existing AgentContext or legacy AI_Context project."""
+    """Perform a clean reinstall over an existing v5, v4 flat, or legacy AI_Context project."""
     root = target_root.resolve()
     if not root.is_dir():
         raise UsageError(f"目标目录不存在：{root}")
@@ -534,7 +662,16 @@ def reinstall_workflow(
         backup_res = backup_workflow(root, destination=backup_to, dry_run=dry_run)
         backup_path = backup_res.backup_path
 
-    old_lock = read_lock(root) if (root / LOCK_PATH).is_file() else None
+    old_lock: WorkflowLock | None = None
+    v4_lock: WorkflowLock | None = None
+    if (root / LOCK_PATH).is_file():
+        old_lock = read_lock(root)
+    elif (root / LEGACY_V4_LOCK_PATH).is_file():
+        v4_lock = _read_lock_file_best_effort(root / LEGACY_V4_LOCK_PATH)
+        old_lock = v4_lock
+
+    v4_moves, v4_deletions = _plan_v4_flat_migration(root, v4_lock)
+
     result = assemble_project(
         kit_root=kit_root,
         project_root=root,
@@ -556,10 +693,26 @@ def reinstall_workflow(
     legacy_deletions, _preserved_legacy = collect_legacy_cleanup_paths(
         root, planned_paths=planned
     )
-    if legacy_deletions:
+    obsolete_skill_deletions: set[str] = set()
+    for skill_name in OBSOLETE_SKILL_DIRS:
+        for rel in _iter_tree_relpaths(root, f".agents/skills/{skill_name}"):
+            if rel not in planned:
+                obsolete_skill_deletions.add(rel)
+
+    extra_deletions = (legacy_deletions | v4_deletions | obsolete_skill_deletions) - planned
+    extra_changes = dict(v4_moves)
+
+    if extra_changes or extra_deletions:
         if not dry_run:
-            apply_changes(root, {}, deletions=legacy_deletions)
-        merged_removals = tuple(sorted(set(result.removals) | legacy_deletions))
-        result = replace(result, removals=merged_removals)
+            apply_changes(root, extra_changes, deletions=extra_deletions)
+        merged_additions = sorted(set(result.additions) | set(extra_changes))
+        merged_removals = sorted(set(result.removals) | extra_deletions)
+        merged_changes = sorted(set(result.changes) | set(extra_changes) | extra_deletions)
+        result = replace(
+            result,
+            changes=merged_changes,
+            additions=merged_additions,
+            removals=merged_removals,
+        )
 
     return result, backup_path

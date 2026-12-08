@@ -1,14 +1,15 @@
 schema_version = 1
 id = "unity2d"
-version = "4.1.0"
+version = "5.0.0"
 display_name = "Unity 2D Workflow"
-description = "现有 Unity 项目的规则、静态审计、上下文与受保护包配置"
+description = "现有 Unity 项目的编码规范、静态审计、构建门禁与受保护包配置"
 requires = ["generic"]
 conflicts = []
 required_paths = [
   "Assets",
   "ProjectSettings/ProjectVersion.txt",
   "Packages/manifest.json",
+  "AgentContext/Knowledge/BuildAndTest.md",
   "Assets/AgentWorkflow/Editor/WorkflowAuditWindow.cs",
 ]
 recommended_gates = [
@@ -39,13 +40,7 @@ block_id = "unity2d"
 [[actions]]
 type = "managed_block"
 source = "blocks/BUILD_AND_TEST.md"
-target = "AgentContext/BuildAndTest.md"
-block_id = "unity2d"
-
-[[actions]]
-type = "managed_block"
-source = "blocks/CODING_STANDARDS.md"
-target = "AgentContext/CodingStandards.md"
+target = "AgentContext/Knowledge/BuildAndTest.md"
 block_id = "unity2d"
 
 [[actions]]

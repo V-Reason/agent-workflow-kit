@@ -1,6 +1,6 @@
 schema_version = 1
 id = "python-starter"
-version = "4.1.0"
+version = "5.0.0"
 display_name = "Python Starter"
 description = "可选的 Python 四层架构 starter；只用于新项目"
 requires = ["python"]
@@ -18,12 +18,14 @@ type = "copy_tree"
 source = "kit:templates/software-py/src"
 target = "src"
 ownership = "SEEDED"
+exclude = ["__pycache__", "*.pyc", "*.pyo"]
 
 [[actions]]
 type = "copy_tree"
 source = "kit:templates/software-py/tests"
 target = "tests"
 ownership = "SEEDED"
+exclude = ["__pycache__", "*.pyc", "*.pyo"]
 
 [[actions]]
 type = "copy_file"

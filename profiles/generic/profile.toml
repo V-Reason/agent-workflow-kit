@@ -1,6 +1,6 @@
 schema_version = 1
 id = "generic"
-version = "4.1.0"
+version = "5.0.0"
 display_name = "Generic Project"
 description = "语言无关的项目 README、工作流入口与基础校验"
 requires = ["core"]

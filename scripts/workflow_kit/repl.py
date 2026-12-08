@@ -92,6 +92,9 @@ _COMMAND_FLAGS: dict[str, tuple[tuple[str, str], ...]] = {
         ("--json", "输出 JSON"),
     ),
     "stage": (
+        ("--chat", "导出网页端 Chat 投喂包（必传）"),
+        ("--role", "目标角色 planner|secretary|worker|watchdog"),
+        ("--advisors", "叠加顾问技能"),
         ("--files", "加入 L3 源文件"),
         ("--from-list", "从文件清单读取路径"),
         ("--append", "追加 NeedFiles 补料轮"),
@@ -116,8 +119,16 @@ _COMMAND_FLAGS: dict[str, tuple[tuple[str, str], ...]] = {
         ("--plan", "指定 Plan 版本（必须最新）"),
         ("--conditions", "附加审批约束"),
         ("--approver", "指定批准人"),
+        ("--watchdog", "强制开启 L2 独立 Watchdog（AI_WATCHDOG）"),
+        ("--no-watchdog", "免独立 Watchdog，仅机器门禁（MACHINE_GATE）"),
         ("--force", "覆盖已有 ApprovalRecord"),
         ("--yes", "跳过交互确认"),
+        ("--json", "输出 JSON"),
+    ),
+    "verify": (
+        ("--l0", "L0 快速通道"),
+        ("--timeout", "单条命令超时秒数"),
+        ("--dry-run", "仅解析不执行"),
         ("--json", "输出 JSON"),
     ),
     "accept": (
@@ -314,7 +325,7 @@ def completion_candidates(
             if flag.startswith(current.lower())
         ]
 
-    if cmd_name in {"stage", "validate", "approve", "accept"}:
+    if cmd_name in {"stage", "validate", "approve", "verify", "accept"}:
         tasks_dir = working_dir / "AgentContext" / "Tasks"
         if not current and tasks_dir.is_dir():
             # Empty current token: pure insertion (start_position=0) so command prefix stays intact.
@@ -482,7 +493,7 @@ class WorkflowRepl:
             if not has_positional and self.project is not None:
                 return [str(self.project), *args]
             return args
-        if cmd_name in {"stage", "validate", "approve", "accept"} and self.project is not None:
+        if cmd_name in {"stage", "validate", "approve", "verify", "accept"} and self.project is not None:
             resolved: list[str] = []
             replaced = False
             for token in args:

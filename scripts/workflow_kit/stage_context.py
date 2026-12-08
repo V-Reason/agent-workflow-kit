@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage v4.0 FeedDrop baselines and append-only NeedFiles rounds."""
+"""On-demand web-Chat context exporter (`stage --chat`) and append-only NeedFiles rounds (v5.0)."""
 
 from __future__ import annotations
 
@@ -19,21 +19,28 @@ from datetime import datetime
 from pathlib import Path
 
 try:
-    from .lockfile import legacy_context_error
+    from . import WORKFLOW_VERSION
+    from .lockfile import LOCK_PATH, PROFILE_PATH, legacy_context_error
     from .task_id import TASK_ID_HINT, classify_task_id, legacy_warning
 except ImportError:  # pragma: no cover - direct script execution fallback
     if str(Path(__file__).resolve().parents[1]) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from workflow_kit.lockfile import legacy_context_error
+    from workflow_kit import WORKFLOW_VERSION
+    from workflow_kit.lockfile import LOCK_PATH, PROFILE_PATH, legacy_context_error
     from workflow_kit.task_id import TASK_ID_HINT, classify_task_id, legacy_warning
 
 ROUND_DIR_PATTERN = re.compile(r"^Round(\d{2})$")
-WORKFLOW_VERSION = "v4.0"
 MANIFEST_ENTRY_RE = re.compile(
-    r"^\|\s*`(?P<staged>[^`]+)`\s*\|\s*(?P<layer>L[123])\s*\|"
+    r"^\|\s*`(?P<staged>[^`]+)`\s*\|\s*(?P<layer>L[0123])\s*\|"
     r"\s*`(?P<source>[^`]+)`\s*\|\s*(?P<tokens>\d+)\s*\|"
     r"\s*(?P<sha256>[0-9a-f]{64})\s*\|$"
 )
+ROLE_SKILL_MAP: dict[str, str] = {
+    "planner": "planner-orchestrator",
+    "secretary": "secretary-router",
+    "worker": "worker-engine",
+    "watchdog": "watchdog-inspector",
+}
 CHAT_SAFE_SUFFIXES = {
     ".c",
     ".cpp",
@@ -106,13 +113,14 @@ class ManifestEntry:
 
 
 AUTO_FILES = (
-    AutoFile("AgentContext/ProjectOverview.md", "L1-ProjectOverview.md", "L1", True),
-    AutoFile("AgentContext/CodingStandards.md", "L1-CodingStandards.md", "L1", True),
-    AutoFile("AgentContext/BuildAndTest.md", "L1-BuildAndTest.md", "L1", True),
+    AutoFile("AGENTS.md", "L0-AGENTS.md", "L0", True),
+    AutoFile("AgentContext/Knowledge/Architecture.md", "L1-Architecture.md", "L1", True),
+    AutoFile("AgentContext/Knowledge/BuildAndTest.md", "L1-BuildAndTest.md", "L1", True),
     AutoFile("AgentContext/ProjectBoard.md", "L2-ProjectBoard.md", "L2", False),
-    AutoFile("AgentContext/Architecture.md", "L2-Architecture.md", "L2", True),
-    AutoFile("AgentContext/ModuleMap.md", "L2-ModuleMap.md", "L2", True),
-    AutoFile("AgentContext/Dependencies.md", "L2-Dependencies.md", "L2", False),
+    AutoFile("AgentContext/Knowledge/ModuleMap.md", "L2-ModuleMap.md", "L2", True),
+    AutoFile("AgentContext/Knowledge/Dependencies.md", "L2-Dependencies.md", "L2", False),
+    AutoFile("AgentContext/Knowledge/DecisionLog.md", "L2-DecisionLog.md", "L2", False),
+    AutoFile("AgentContext/Knowledge/KnownIssues.md", "L2-KnownIssues.md", "L2", False),
 )
 
 
@@ -233,33 +241,15 @@ def _read_source_list(path_argument: str) -> list[str]:
     return entries
 
 
-def _manifest_entries(manifest: Path) -> list[ManifestEntry]:
-    text = manifest.read_text(encoding="utf-8")
-    entries: list[ManifestEntry] = []
-    for line in text.splitlines():
-        match = MANIFEST_ENTRY_RE.match(line)
-        if match:
-            entries.append(
-                ManifestEntry(
-                    staged=match.group("staged"),
-                    layer=match.group("layer"),
-                    source=match.group("source"),
-                    tokens=int(match.group("tokens")),
-                    sha256=match.group("sha256"),
-                )
-            )
-    return entries
-
-
 def _require_current_manifest(manifest: Path) -> str:
     if not manifest.is_file():
-        raise StageError("--append 要求现有的 00-ContextManifest.md")
+        raise StageError("--append 要求现有的 00-ContextManifest.md（请先运行 stage --chat）")
     text = manifest.read_text(encoding="utf-8")
     version_match = re.search(r"^- Workflow Version:\s*(\S+)\s*$", text, re.MULTILINE)
     if version_match is None or version_match.group(1) != WORKFLOW_VERSION:
         raise StageError(
             f"--append 要求 Workflow Version {WORKFLOW_VERSION} 的任务清单；"
-            "v4.0 任务包必须按迁移说明重建"
+            "请先重新运行 stage --chat 生成基线"
         )
     return text
 
@@ -288,6 +278,18 @@ def _round_directories(task_dir: Path) -> list[tuple[int, Path]]:
     return rounds
 
 
+def _run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    environment["GIT_OPTIONAL_LOCKS"] = "0"
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        text=True,
+        capture_output=True,
+        check=False,
+        env=environment,
+    )
+
+
 def _git_head(root: Path) -> str:
     result = _run_git(root, "rev-parse", "HEAD")
     if result.returncode == 0 and result.stdout.strip():
@@ -300,7 +302,7 @@ def _manifest_round_count(manifest: Path) -> int:
     version_match = re.search(r"^- Workflow Version:\s*(\S+)\s*$", text, re.MULTILINE)
     if version_match is None or version_match.group(1) != WORKFLOW_VERSION:
         raise StageError(
-            f"检测到非 {WORKFLOW_VERSION} 任务清单；请按迁移说明新建或重建任务包"
+            f"检测到非 {WORKFLOW_VERSION} 任务清单；请用 stage --chat 重建导出包"
         )
     count_match = re.search(
         r"^- Need Files Rounds:[ \t]*(\d+)[ \t]*$",
@@ -337,23 +339,23 @@ def _assert_manifest_profile(
 ) -> None:
     if _manifest_field(manifest_text, "Project Profile") != project_profile:
         raise StageError(
-            "Project Profile 已变化；禁止跨 profile 漂移，请创建新的 v4.0 任务"
+            f"Project Profile 已变化；禁止跨 profile 漂移，请创建新的 {WORKFLOW_VERSION} 任务"
         )
     if _manifest_field(manifest_text, "Profile Hash") != profile_hash:
         raise StageError(
-            "Profile Hash 已变化；禁止跨 profile 漂移，请创建新的 v4.0 任务"
+            f"Profile Hash 已变化；禁止跨 profile 漂移，请创建新的 {WORKFLOW_VERSION} 任务"
         )
 
 
 def _profile_identity(root: Path) -> tuple[str, str]:
     if (legacy_msg := legacy_context_error(root)) is not None:
         raise StageError(legacy_msg)
-    profile_path = root / "AgentContext" / "WorkflowProfile.toml"
-    lock_path = root / "AgentContext" / "WorkflowLock.toml"
+    profile_path = root / PROFILE_PATH
+    lock_path = root / LOCK_PATH
     if not profile_path.is_file() or not lock_path.is_file():
         raise StageError(
-            "v4.0 任务要求 AgentContext/WorkflowProfile.toml 与 "
-            "AgentContext/WorkflowLock.toml；请先用 scripts/workflow-cli.py 装配项目"
+            f"{WORKFLOW_VERSION} 任务要求 {PROFILE_PATH} 与 {LOCK_PATH}；"
+            "请先用 scripts/workflow-cli.py 装配项目"
         )
     try:
         profile = tomllib.loads(profile_path.read_text(encoding="utf-8"))
@@ -381,18 +383,6 @@ def _profile_identity(root: Path) -> tuple[str, str]:
     ):
         raise StageError("WorkflowLock.toml 缺少合法 layer_versions")
     return " + ".join(layer_versions), profile_hash
-
-
-def _run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    environment = os.environ.copy()
-    environment["GIT_OPTIONAL_LOCKS"] = "0"
-    return subprocess.run(
-        ["git", "-C", str(root), *args],
-        text=True,
-        capture_output=True,
-        check=False,
-        env=environment,
-    )
 
 
 def _base_commit(root: Path, generated_at: str) -> tuple[str, list[str]]:
@@ -480,6 +470,7 @@ def _manifest_text(
     base_commit: str,
     chat_safe: bool,
     mode: str,
+    role: str,
     files: list[StagedFile],
     totals: dict[str, int],
     budget_limit: int,
@@ -488,11 +479,6 @@ def _manifest_text(
     profile_hash: str,
 ) -> str:
     tree, truncated = _project_tree(root)
-    l1_status = (
-        "位于 4,096–8,000 隐式缓存甜点区"
-        if 4096 <= totals["L1"] <= 8000
-        else "不在 4,096–8,000 隐式缓存甜点区"
-    )
     lines = [
         f"# 00-ContextManifest — {task_id}",
         "",
@@ -500,6 +486,7 @@ def _manifest_text(
         f"- Project Profile: {project_profile}",
         f"- Profile Hash: {profile_hash}",
         f"- Task ID: {task_id}",
+        f"- Target Chat Role: {role}",
         f"- Base Commit: {base_commit}",
         f"- Baseline Generated At: {generated_at}",
         f"- Baseline Generation Mode: {mode}",
@@ -511,9 +498,10 @@ def _manifest_text(
         "",
         "| 层级 | 估算 Token | 预算/状态 |",
         "| --- | ---: | --- |",
-        f"| L1 | {totals['L1']} | {l1_status} |",
-        f"| L2 | {totals['L2']} | 模块层建议 ≤ 30,000 |",
-        f"| L3 | {totals['L3']} | 代码层建议 ≤ 100,000 |",
+        f"| L0 | {totals['L0']} | 宪法与角色技能前缀 |",
+        f"| L1 | {totals['L1']} | 核心静态架构与门禁 |",
+        f"| L2 | {totals['L2']} | 知识域与看板建议 ≤ 30,000 |",
+        f"| L3 | {totals['L3']} | 源码层建议 ≤ 100,000 |",
         f"| Total | {totals['Total']} | {'超过' if totals['Total'] > budget_limit else '未超过'} {budget_limit} |",
         "",
         "> Token 为启发式估算：每个 CJK 字符计 1，其余非空白字符合计 ÷ 4 后向上取整。",
@@ -544,7 +532,7 @@ def _manifest_text(
             "## Explicit Exclusions",
             "",
             "- `.git/`、`.venv/`、各类缓存、`Library/`、`Temp/`、`Logs/`、`logs/`、`tmp/`",
-            "- 所有 `FeedDrop/`、`NeedFiles/` 物理投喂箱及本 Manifest 自身",
+            "- 所有 `FeedDrop/`、`NeedFiles/` 网页导出箱及本 Manifest 自身",
             "- 未通过 `--files` / `--from-list` 选择的业务文件",
             "- `.env`、`.env.*`（`.env.example` 除外）、`*.key`、`*.pem` 与名称含 secret/credential 的文件",
         ]
@@ -618,6 +606,23 @@ def _round_manifest_text(
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _manifest_entries_from_text(text: str) -> list[ManifestEntry]:
+    entries: list[ManifestEntry] = []
+    for line in text.splitlines():
+        match = MANIFEST_ENTRY_RE.match(line)
+        if match:
+            entries.append(
+                ManifestEntry(
+                    staged=match.group("staged"),
+                    layer=match.group("layer"),
+                    source=match.group("source"),
+                    tokens=int(match.group("tokens")),
+                    sha256=match.group("sha256"),
+                )
+            )
+    return entries
+
+
 def _updated_manifest_text(
     existing: str,
     *,
@@ -638,7 +643,7 @@ def _updated_manifest_text(
     ]
     totals = {
         layer: sum(entry.tokens for entry in all_entries if entry.layer == layer)
-        for layer in ("L1", "L2", "L3")
+        for layer in ("L0", "L1", "L2", "L3")
     }
     total = sum(totals.values())
     budget_match = re.search(r"^- Budget Limit:\s*(\d+)\s*$", existing, re.MULTILINE)
@@ -652,8 +657,9 @@ def _updated_manifest_text(
         flags=re.MULTILINE,
     )
     budget_rows = {
-        "L1": f"| L1 | {totals['L1']} | 基线固定层；含累计统计 |",
-        "L2": f"| L2 | {totals['L2']} | 模块层；含累计统计 |",
+        "L0": f"| L0 | {totals['L0']} | 宪法与角色技能前缀；含累计统计 |",
+        "L1": f"| L1 | {totals['L1']} | 核心静态架构与门禁；含累计统计 |",
+        "L2": f"| L2 | {totals['L2']} | 知识域与看板；含累计统计 |",
         "L3": f"| L3 | {totals['L3']} | 基线 + {round_number} 轮补料 |",
         "Total": (
             f"| Total | {total} | "
@@ -674,21 +680,12 @@ def _updated_manifest_text(
     return updated.rstrip() + "\n\n" + round_section.rstrip() + "\n"
 
 
-def _manifest_entries_from_text(text: str) -> list[ManifestEntry]:
-    entries: list[ManifestEntry] = []
-    for line in text.splitlines():
-        match = MANIFEST_ENTRY_RE.match(line)
-        if match:
-            entries.append(
-                ManifestEntry(
-                    staged=match.group("staged"),
-                    layer=match.group("layer"),
-                    source=match.group("source"),
-                    tokens=int(match.group("tokens")),
-                    sha256=match.group("sha256"),
-                )
-            )
-    return entries
+def _resolve_skill_source(root: Path, name: str) -> tuple[str, Path, str]:
+    skill_dir = ROLE_SKILL_MAP.get(name.strip().lower(), name.strip())
+    rel = f".agents/skills/{skill_dir}/SKILL.md"
+    resolved, normalized = _resolve_source(root, rel)
+    staged_name = f"L0-SKILL-{skill_dir}.md"
+    return staged_name, resolved, normalized
 
 
 def _stage_round(
@@ -736,13 +733,7 @@ def _stage_round(
             raise StageError(f"扁平化暂存名冲突：{staged_name}")
         seen_staged[staged_name] = relative
         added_specs.append(
-            (
-                staged_name,
-                "L3",
-                resolved,
-                _estimate_tokens(resolved),
-                digest,
-            )
+            (staged_name, "L3", resolved, _estimate_tokens(resolved), digest)
         )
     if not added_specs:
         raise StageError("本轮没有新文件；重复内容已全部跳过")
@@ -830,11 +821,10 @@ def _stage_round(
             for item in staged_files
         ]
         totals = {
-            "L1": sum(entry.tokens for entry in all_entries if entry.layer == "L1"),
-            "L2": sum(entry.tokens for entry in all_entries if entry.layer == "L2"),
-            "L3": sum(entry.tokens for entry in all_entries if entry.layer == "L3"),
+            layer: sum(entry.tokens for entry in all_entries if entry.layer == layer)
+            for layer in ("L0", "L1", "L2", "L3")
         }
-        totals["Total"] = totals["L1"] + totals["L2"] + totals["L3"]
+        totals["Total"] = sum(totals.values())
         if totals["Total"] > budget_limit:
             warnings.append(
                 f"上下文预算警告：累计 Total {totals['Total']} 超过限制 {budget_limit}。"
@@ -859,6 +849,7 @@ def _stage_round(
         "files": [item.to_json() for item in staged_files],
         "duplicates": duplicates,
         "tokens": {
+            "l0": totals["L0"],
             "l1": totals["L1"],
             "l2": totals["L2"],
             "l3": totals["L3"],
@@ -873,14 +864,22 @@ def _stage_round(
 def stage(
     task_dir_arg: str,
     *,
-    files: list[str],
-    from_list: str | None,
-    append: bool,
-    reason: str | None,
-    chat_safe: bool,
-    git_diff: int,
-    budget_limit: int,
+    chat: bool = False,
+    role: str = "planner",
+    advisors: list[str] | None = None,
+    files: list[str] = (),
+    from_list: str | None = None,
+    append: bool = False,
+    reason: str | None = None,
+    chat_safe: bool = True,
+    git_diff: int = 5,
+    budget_limit: int = 150000,
 ) -> tuple[dict[str, object], list[str]]:
+    if not chat and not append:
+        raise StageError(
+            f"{WORKFLOW_VERSION} Agent 模式默认零拷贝直读仓库，无需运行 stage；"
+            "如需导出网页端 Chat 投喂包，请传入 `--chat`（可选 `--role planner|secretary|worker|watchdog`）"
+        )
     if reason is not None and not append:
         raise StageError("--reason 只能配合 --append 使用")
     task_input = Path(task_dir_arg)
@@ -892,12 +891,13 @@ def stage(
         return _stage_round(
             task_dir=task_dir,
             root=root,
-            files=files,
+            files=list(files),
             from_list=from_list,
             reason=reason,
             chat_safe=chat_safe,
             budget_limit=budget_limit,
         )
+
     manifest_path = task_dir / "00-ContextManifest.md"
     if manifest_path.is_file():
         _manifest_round_count(manifest_path)
@@ -906,14 +906,11 @@ def stage(
             project_profile,
             profile_hash,
         )
-    manifest_rounds = (
-        _manifest_round_count(manifest_path) if manifest_path.is_file() else 0
-    )
+    manifest_rounds = _manifest_round_count(manifest_path) if manifest_path.is_file() else 0
     if _round_directories(task_dir) or manifest_rounds > 0:
         raise StageError("已有 NeedFiles 补料轮，禁止重建基线；请新建任务或使用 --append")
 
     feed_drop = task_dir / "FeedDrop"
-
     selected = list(files)
     if from_list:
         selected.extend(_read_source_list(from_list))
@@ -927,6 +924,8 @@ def stage(
 
     staged_specs: list[tuple[str, str, Path]] = []
     seen_sources: set[str] = set()
+
+    # 1. Fixed L0/L1/L2 knowledge & constitution files
     for auto in AUTO_FILES:
         source_path = root / auto.source
         if not source_path.exists():
@@ -938,10 +937,19 @@ def stage(
             continue
         seen_sources.add(relative)
         staged_specs.append((auto.staged, auto.layer, resolved))
-        staged_specs[-1] = (auto.staged, auto.layer, resolved)
-        if relative != auto.source:
-            raise StageError(f"固定层文件路径解析异常：{auto.source}")
 
+    # 2. Target role SKILL.md (+ optional advisors) bundled at L0 for web Chat self-sufficiency
+    role_staged, role_path, role_rel = _resolve_skill_source(root, role)
+    if role_rel not in seen_sources:
+        seen_sources.add(role_rel)
+        staged_specs.insert(1, (role_staged, "L0", role_path))
+    for adv in advisors or []:
+        adv_staged, adv_path, adv_rel = _resolve_skill_source(root, adv)
+        if adv_rel not in seen_sources:
+            seen_sources.add(adv_rel)
+            staged_specs.insert(2, (adv_staged, "L0", adv_path))
+
+    # 3. Manual L3 source files
     manual_specs: list[tuple[str, str, Path]] = []
     for raw in sorted(set(selected)):
         resolved, relative = _resolve_source(root, raw)
@@ -995,11 +1003,10 @@ def stage(
             )
 
         totals = {
-            "L1": sum(item.tokens for item in staged_files if item.layer == "L1"),
-            "L2": sum(item.tokens for item in staged_files if item.layer == "L2"),
-            "L3": sum(item.tokens for item in staged_files if item.layer == "L3"),
+            layer: sum(item.tokens for item in staged_files if item.layer == layer)
+            for layer in ("L0", "L1", "L2", "L3")
         }
-        totals["Total"] = totals["L1"] + totals["L2"] + totals["L3"]
+        totals["Total"] = sum(totals.values())
         if totals["Total"] > budget_limit:
             warnings.append(
                 f"上下文预算警告：Total {totals['Total']} 超过限制 {budget_limit}，请拆分任务或减少 L3 文件。"
@@ -1011,7 +1018,8 @@ def stage(
             generated_at=generated_at,
             base_commit=base_commit,
             chat_safe=chat_safe,
-            mode="baseline",
+            mode="chat-export",
+            role=role,
             files=staged_files,
             totals=totals,
             budget_limit=budget_limit,
@@ -1033,7 +1041,8 @@ def stage(
         "ok": True,
         "task_id": task_dir.name,
         "base_commit": base_commit,
-        "mode": "baseline",
+        "mode": "chat-export",
+        "role": role,
         "round": None,
         "manifest": manifest_path.relative_to(root).as_posix(),
         "round_manifest": None,
@@ -1041,6 +1050,7 @@ def stage(
         "files": [item.to_json() for item in staged_files],
         "duplicates": [],
         "tokens": {
+            "l0": totals["L0"],
             "l1": totals["L1"],
             "l2": totals["L2"],
             "l3": totals["L3"],
@@ -1069,6 +1079,22 @@ def _non_negative_int(value: str) -> int:
 def add_stage_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Register stage subcommand arguments onto parser."""
     parser.add_argument("task_dir", help="任务目录，如 AgentContext/Tasks/tsk-01")
+    parser.add_argument(
+        "--chat",
+        action="store_true",
+        help="显式导出网页端 Chat 投喂包（自动附带 AGENTS.md、角色 SKILL.md 与 Knowledge/）",
+    )
+    parser.add_argument(
+        "--role",
+        default="planner",
+        help="网页端目标角色（planner|secretary|worker|watchdog，默认 planner）",
+    )
+    parser.add_argument(
+        "--advisors",
+        nargs="+",
+        default=[],
+        help="可选叠加顾问技能（如 software-architect / unity2d-architect）",
+    )
     parser.add_argument("--files", nargs="+", default=[], help="加入 L3 的源文件")
     parser.add_argument("--from-list", help="源文件清单文本")
     parser.add_argument(
@@ -1076,10 +1102,7 @@ def add_stage_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentPar
         action="store_true",
         help="追加下一个 NeedFiles/RoundNN 补料轮",
     )
-    parser.add_argument(
-        "--reason",
-        help="配合 --append 记录本轮未知项",
-    )
+    parser.add_argument("--reason", help="配合 --append 记录本轮未知项")
     parser.add_argument(
         "--no-chat-safe",
         action="store_true",
@@ -1105,7 +1128,7 @@ def add_stage_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentPar
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="生成 FeedDrop 基线与 NeedFiles 补料轮"
+        description="按需导出网页端 Chat 投喂包（--chat）与 NeedFiles 补料轮"
     )
     return add_stage_arguments(parser)
 
@@ -1115,6 +1138,9 @@ def run_stage_args(args: argparse.Namespace) -> int:
     try:
         result, warnings = stage(
             args.task_dir,
+            chat=bool(args.chat),
+            role=args.role,
+            advisors=list(args.advisors or []),
             files=args.files,
             from_list=args.from_list,
             append=args.append,
@@ -1131,14 +1157,14 @@ def run_stage_args(args: argparse.Namespace) -> int:
                         "ok": False,
                         "task_id": Path(args.task_dir).name,
                         "base_commit": None,
-                        "mode": "need-files" if args.append else "baseline",
+                        "mode": "need-files" if args.append else "chat-export",
                         "round": None,
                         "manifest": None,
                         "round_manifest": None,
                         "feed_drop": None,
                         "files": [],
                         "duplicates": [],
-                        "tokens": {"l1": 0, "l2": 0, "l3": 0, "total": 0},
+                        "tokens": {"l0": 0, "l1": 0, "l2": 0, "l3": 0, "total": 0},
                         "warnings": [],
                         "error": str(exc),
                     },

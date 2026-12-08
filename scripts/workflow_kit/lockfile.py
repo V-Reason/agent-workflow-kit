@@ -12,18 +12,32 @@ from typing import Any
 from . import LOCK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, WORKFLOW_VERSION
 from .errors import UsageError
 
-PROFILE_PATH = "AgentContext/WorkflowProfile.toml"
-LOCK_PATH = "AgentContext/WorkflowLock.toml"
+PROFILE_PATH = "AgentContext/Workflow/WorkflowProfile.toml"
+LOCK_PATH = "AgentContext/Workflow/WorkflowLock.toml"
+CONFLICTS_PATH = "AgentContext/Workflow/WorkflowConflicts.md"
+LEGACY_V4_PROFILE_PATH = "AgentContext/WorkflowProfile.toml"
+LEGACY_V4_LOCK_PATH = "AgentContext/WorkflowLock.toml"
+LEGACY_V4_CONFLICTS_PATH = "AgentContext/WorkflowConflicts.md"
 LEGACY_DIR = "AI_Context"
 LEGACY_PROFILE_PATH = "AI_Context/WORKFLOW_PROFILE.toml"
 LEGACY_LOCK_PATH = "AI_Context/WORKFLOW_LOCK.toml"
 
 
 def legacy_context_error(project_root: Path) -> str | None:
-    """Return an explicit migration hint if an older AI_Context layout is present."""
+    """Return an explicit migration hint if an older v4 flat or v3 AI_Context layout is present."""
     if (project_root / PROFILE_PATH).is_file() or (project_root / LOCK_PATH).is_file():
         return None
-    if (project_root / "AgentContext").is_dir():
+    if (
+        (project_root / LEGACY_V4_PROFILE_PATH).is_file()
+        or (project_root / LEGACY_V4_LOCK_PATH).is_file()
+    ):
+        return (
+            "检测到旧版 v4.x 扁平 AgentContext/ 目录布局；v5.0 已切换为四域分层"
+            "（AgentContext/Workflow/WorkflowProfile.toml、Knowledge/、Tasks/）。"
+            "请先运行 `python scripts/workflow-cli.py reinstall <project> --backup` 升级"
+            "（详见 docs/MigrationV4ToV5.md）。"
+        )
+    if (project_root / "AgentContext" / "Workflow").is_dir():
         return None
     if (
         (project_root / LEGACY_PROFILE_PATH).is_file()
@@ -31,10 +45,10 @@ def legacy_context_error(project_root: Path) -> str | None:
         or (project_root / LEGACY_DIR).is_dir()
     ):
         return (
-            "检测到旧版 AI_Context/ 目录布局；当前版本已切换为 AgentContext/"
-            "（WorkflowProfile.toml / WorkflowLock.toml 及 PascalCase 命名）。"
-            "请先将 AI_Context/ 迁移并重命名为 AgentContext/ 后再执行"
-            "（详见 docs/MigrationV3.1ToV4.0.md）。"
+            "检测到旧版 AI_Context/ 目录布局；v5.0 已切换为四域分层 AgentContext/"
+            "（AgentContext/Workflow/WorkflowProfile.toml 等）。"
+            "请运行 `python scripts/workflow-cli.py reinstall <project> --backup` 升级"
+            "（详见 docs/MigrationV4ToV5.md）。"
         )
     return None
 
@@ -151,7 +165,7 @@ def read_profile(project_root: Path) -> ProjectProfile:
         legacy_msg = legacy_context_error(project_root)
         if legacy_msg:
             raise UsageError(legacy_msg)
-        raise UsageError(f"项目未装配 v4.0 workflow profile：{path}")
+        raise UsageError(f"项目未装配 {WORKFLOW_VERSION} workflow profile：{path}")
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:

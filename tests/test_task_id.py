@@ -1,4 +1,4 @@
-"""Tests for Task ID rules, legacy GD compatibility warnings, and new-task command."""
+"""Tests for Task ID rules, legacy GD compatibility warnings, and v5.0 new-task command."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ class TaskIdUnitTests(unittest.TestCase):
 
 
 class NewTaskAndLegacyCompatibilityTests(unittest.TestCase):
-    def test_new_task_standard_and_l0_and_stage_legacy_warn(self) -> None:
+    def test_new_task_standard_l0_auto_board_and_legacy_warn(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp) / "demo"
             created = _run_cli("create", str(project), "--layers", "core,generic", "--yes", "--json")
@@ -79,13 +79,17 @@ class NewTaskAndLegacyCompatibilityTests(unittest.TestCase):
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
             payload1 = json.loads(first.stdout)
             self.assertEqual(payload1["task_id"], "tsk-01")
+            self.assertTrue(payload1["base_commit"])
             brief1 = (project / "AgentContext" / "Tasks" / "tsk-01" / "TaskBrief.md").read_text(
                 encoding="utf-8"
             )
             self.assertIn("Task ID: tsk-01", brief1)
-            self.assertIn("core@4.1.0 + generic@4.1.0", brief1)
+            self.assertIn("Workflow Version: v5.0", brief1)
+            self.assertIn("core@5.0.0 + generic@5.0.0", brief1)
+            self.assertIn("Base Commit:", brief1)
             self.assertIn("Created At:", brief1)
             self.assertIn("Add core kernel", brief1)
+            self.assertLessEqual(len(brief1.splitlines()), 40)
 
             second = _run_cli("new-task", str(project), "--l0", "--title", "Fix typo", "--json")
             self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
@@ -94,13 +98,16 @@ class NewTaskAndLegacyCompatibilityTests(unittest.TestCase):
             brief2 = (project / "AgentContext" / "Tasks" / "tsk-02" / "TaskBrief.md").read_text(
                 encoding="utf-8"
             )
-            self.assertIn("Task ID: tsk-02 / Task Level: L0 / Workflow Version: v4.0", brief2)
-            self.assertIn("Created At:", brief2)
+            self.assertIn("Task ID: tsk-02 / Task Level: L0 / Workflow Version: v5.0", brief2)
 
-            # Legacy GD-YYYY-NNNN directory stays compatible with stage & validate, emitting WARN.
+            board = (project / "AgentContext" / "ProjectBoard.md").read_text(encoding="utf-8")
+            self.assertIn("| tsk-01 | L1 | PLANNING |", board)
+            self.assertIn("| tsk-02 | L0 | EXECUTING |", board)
+
+            # Legacy GD-YYYY-NNNN directory stays compatible with stage --chat & validate, emitting WARN.
             legacy_dir = project / "AgentContext" / "Tasks" / "GD-2026-0001"
             legacy_dir.mkdir(parents=True)
-            stage_res = _run_cli("stage", str(legacy_dir), "--json")
+            stage_res = _run_cli("stage", str(legacy_dir), "--chat", "--json")
             self.assertEqual(stage_res.returncode, 0, stage_res.stdout + stage_res.stderr)
             stage_payload = json.loads(stage_res.stdout)
             self.assertTrue(any("旧格式" in w for w in stage_payload["warnings"]))

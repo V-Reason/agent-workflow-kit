@@ -1,4 +1,4 @@
-# Agent Workflow Kit v4.0：AI 物理投喂箱只存在于本地
+# Agent Workflow Kit v5.0：按需网页导出箱只存在于本地
 AgentContext/Tasks/**/FeedDrop/
 AgentContext/Tasks/**/NeedFiles/
 AgentContext/.workflow-cache/

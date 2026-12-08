@@ -23,11 +23,11 @@ _EXPECTED_SKILLS = {
     "planner-orchestrator",
     "secretary-router",
     "software-architect",
-    "task-brief-writer",
     "unity2d-architect",
     "watchdog-inspector",
     "worker-engine",
 }
+_OBSOLETE_SKILLS = {"task-brief-writer"}
 
 
 def _managed_record_state(project_root: Path, record: ManagedFileRecord) -> str:
@@ -148,10 +148,22 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
     required = [
         "AGENTS.md",
         "AgentContext/ProjectBoard.md",
+        "AgentContext/Workflow/WorkflowProfile.toml",
+        "AgentContext/Workflow/WorkflowLock.toml",
+        "AgentContext/Workflow/RoleModelPolicy.md",
+        "AgentContext/Workflow/Metrics.md",
+        "AgentContext/Knowledge/Architecture.md",
+        "AgentContext/Knowledge/ModuleMap.md",
+        "AgentContext/Knowledge/BuildAndTest.md",
+        "AgentContext/Knowledge/Dependencies.md",
+        "AgentContext/Knowledge/DecisionLog.md",
+        "AgentContext/Knowledge/KnownIssues.md",
         "AgentContext/Tasks/Templates/TaskBrief.md",
+        "AgentContext/Tasks/Templates/Plan-v01.md",
         "scripts/workflow-cli.py",
         "scripts/workflow_kit/stage_context.py",
         "scripts/workflow_kit/validate_handover.py",
+        "scripts/workflow_kit/verify.py",
     ]
     for relative in required:
         if not (project_root / relative).is_file():
@@ -160,10 +172,15 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
     skill_root = project_root / ".agents" / "skills"
     skills = {path.name for path in skill_root.iterdir()} if skill_root.is_dir() else set()
     missing_skills = sorted(_EXPECTED_SKILLS - skills)
-    extra_skills = sorted(skills - _EXPECTED_SKILLS)
+    obsolete_present = sorted(skills & _OBSOLETE_SKILLS)
+    extra_skills = sorted(skills - _EXPECTED_SKILLS - _OBSOLETE_SKILLS)
     if missing_skills:
         errors.append(
-            f".agents/skills 缺少 v4.0 技能：{missing_skills}"
+            f".agents/skills 缺少 {WORKFLOW_VERSION} 技能：{missing_skills}"
+        )
+    if obsolete_present:
+        warnings.append(
+            f".agents/skills 存在已废弃技能（建议运行 reinstall 清理）：{obsolete_present}"
         )
     if extra_skills:
         warnings.append(f".agents/skills 含团队扩展技能：{extra_skills}")

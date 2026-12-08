@@ -1,5 +1,5 @@
-## Python 项目约束
+## Python 工程与编码约束
 
-- Python 源码、测试与配置的真实命令以 `AgentContext/BuildAndTest.md` 为准。
-- `FeedDrop/` 与 `NeedFiles/` 是本地副本；Ruff、mypy、pytest 必须排除 `AgentContext/`。
-- 新增依赖、修改 `pyproject.toml`、公共接口或序列化格式必须重新审批。
+- 构建与测试真值命令见 `AgentContext/Knowledge/BuildAndTest.md`；Ruff/mypy/pytest 必须排除 `AgentContext/`。
+- 遵循项目 Ruff/mypy 规范；严禁删除或弱化既有断言、吞异常或顺手重构范围外代码。
+- I/O、领域模型与组合根保持单向边界；新增依赖、修改 `pyproject.toml`、公共接口或序列化格式属 Protected Changes，须重新审批。

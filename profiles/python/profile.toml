@@ -1,11 +1,11 @@
 schema_version = 1
 id = "python"
-version = "4.1.0"
+version = "5.0.0"
 display_name = "Python Project"
-description = "现有 Python 项目的规则、构建门禁与 AgentContext 工具隔离提示"
+description = "现有 Python 项目的编码规范、构建门禁与 AgentContext 工具隔离"
 requires = ["generic"]
 conflicts = []
-required_paths = ["AGENTS.md", "AgentContext/BuildAndTest.md"]
+required_paths = ["AGENTS.md", "AgentContext/Knowledge/BuildAndTest.md"]
 recommended_gates = [
   "python -m unittest discover -s tests -v",
   "uv run ruff check .",
@@ -26,13 +26,7 @@ block_id = "python"
 [[actions]]
 type = "managed_block"
 source = "blocks/BUILD_AND_TEST.md"
-target = "AgentContext/BuildAndTest.md"
-block_id = "python"
-
-[[actions]]
-type = "managed_block"
-source = "blocks/CODING_STANDARDS.md"
-target = "AgentContext/CodingStandards.md"
+target = "AgentContext/Knowledge/BuildAndTest.md"
 block_id = "python"
 
 [[actions]]
