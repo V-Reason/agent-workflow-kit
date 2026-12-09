@@ -22,6 +22,9 @@ python scripts/workflow-cli.py project create ../my-python --layers core,generic
 # 现有 Python 项目
 python scripts/workflow-cli.py project attach ../existing-python --layers core,generic,python -y
 
+# 现有 Python + 前端全栈项目（支持叠加 node-web）
+python scripts/workflow-cli.py project attach ../my-fullstack --layers core,generic,python,node-web -y
+
 # 现有 Unity 项目（新建空 Unity 工程由 Unity Hub 完成）
 python scripts/workflow-cli.py project attach ../my-game --layers core,generic,unity2d -y
 ```
@@ -38,7 +41,7 @@ AgentContext/
   Knowledge/                               # [知识域] Architecture / ModuleMap / BuildAndTest / Dependencies / DecisionLog / KnownIssues
   Tasks/                                   # [事务域] Templates/ 与 tsk-NN/
 scripts/workflow-cli.py                    # 统一 CLI（含 scripts/workflow_kit/）
-.agents/skills/                            # 7 个正交技能
+.agents/skills/                            # 按层分发正交技能（通用 5 技能；unity2d 叠加 2 技能）
 ```
 
 - 首次装配后，请在 `AgentContext/Knowledge/BuildAndTest.md` 中登记真实可跑的构建/lint/测试命令，在 `AgentContext/Workflow/RoleModelPolicy.md` 中按需定制团队模型与成本策略。
@@ -76,19 +79,19 @@ python scripts/workflow-cli.py task accept tsk-01 -d ACCEPT --note "门禁全绿
 - `task verify` 跑完确定性命令与 Git Diff 边界审计后，会在 `Acceptance.md` 中写入 `Status: PENDING_WATCHDOG`。
 - 唤醒独立 **Watchdog** 会话（免重跑常规测试，1–2 回合审查 `Core Code Blueprint` 保真度、测试诚信度与运行时/并发/反序列化隐患），将 `## Semantic Audit (L2 Watchdog)` 落定为 `PASS / PASS WITH WARNINGS / FAIL`，再由 CEO 运行 `task accept`。
 
-### 3.3 L0 快速通道（CEO 直派 Worker）
+### 3.3 L0 快速通道（CEO 直派 Worker，免写 ExecutionReport）
 
 ```bash
-python scripts/workflow-cli.py task new -l L0 -t "修复文案拼写"
-# Worker 修改并写 ExecutionReport-A01.md 后：
+# 支持 --scope（默认 ALLOW，允许修改与新建）与 --gate（可选，未传默认按标题生成 MANUAL 验收）
+python scripts/workflow-cli.py task new -l L0 -t "修复文案拼写" --scope "docs/**" --gate "pytest -q"
+# Worker 施工完毕后直接验证与签收（L0 可省略 ExecutionReport-A01.md）：
 python scripts/workflow-cli.py task verify tsk-01 -l L0
 python scripts/workflow-cli.py task accept tsk-01 -l L0 -d ACCEPT --note "小修通过"
 ```
 
 ### 3.4 验收后静态知识同步（按需 Secretary）
 
-- 若任务仅做内部实现调整，未改动模块/架构/依赖/门禁命令/ADR，`accept` 后直接完结。
-- 若改变了静态知识事实，唤醒 **Secretary** 直接编辑 `AgentContext/Knowledge/` 对应正交文档，CEO 通过 `git diff AgentContext/Knowledge/` 审阅即可（不再生成 `ContextUpdateProposal.md`）。
+- `task accept` 会自动做 0-Token 静态知识变更检测：若无结构/依赖/模块变更直接完结；若命中变更或 `Knowledge/` 仍为空白模板，CLI 会打印 `[Knowledge Sync 建议]` 精确列出待同步文件，再按需唤醒 **Secretary** 直接编辑 `AgentContext/Knowledge/` 并由 CEO 用 `git diff AgentContext/Knowledge/` 审阅（不再生成 `ContextUpdateProposal.md`）。
 
 ### 3.5 删除任务（`task rm`）
 

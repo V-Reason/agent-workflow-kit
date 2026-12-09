@@ -1,6 +1,6 @@
 schema_version = 1
 id = "core"
-version = "5.0.0"
+version = "5.1.0"
 display_name = "Core Workflow"
 description = "v5.0 四域分层工作流、脚本、7 正交技能、精简任务凭证与知识库骨架"
 requires = []
@@ -22,9 +22,9 @@ required_paths = [
   ".agents/skills/worker-engine/SKILL.md",
 ]
 recommended_gates = [
-  "python scripts/workflow-cli.py doctor .",
-  "python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for planner",
-  "python scripts/workflow-cli.py verify AgentContext/Tasks/tsk-01",
+  "python scripts/workflow-cli.py project doctor .",
+  "python scripts/workflow-cli.py task validate tsk-01 --role planner",
+  "python scripts/workflow-cli.py task verify tsk-01",
 ]
 
 [detection]
@@ -49,7 +49,7 @@ type = "copy_tree"
 source = "kit:skills"
 target = ".agents/skills"
 ownership = "KIT_OWNED"
-exclude = ["__pycache__", "*.pyc", "*.pyo"]
+exclude = ["__pycache__", "*.pyc", "*.pyo", "unity2d-architect", "game-systems-designer"]
 
 [[actions]]
 type = "copy_tree"

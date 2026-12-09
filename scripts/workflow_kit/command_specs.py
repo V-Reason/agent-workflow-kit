@@ -441,11 +441,31 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
                 choices=_RISK_CHOICES,
                 value_kind="choice",
             ),
+            OptionSpec(
+                ("--gate",),
+                "L0 单行验证门禁命令（或 MANUAL: ...；未传时 L0 默认按标题生成 MANUAL 验收）",
+                metavar="CMD",
+            ),
+            OptionSpec(
+                ("--scope",),
+                "L0 允许写入路径或 glob（可重复传入，默认生成 ALLOW 边界允许改与建）",
+                metavar="PATH",
+                value_kind="path",
+                action="append",
+            ),
+            OptionSpec(
+                ("--forbidden",),
+                "L0 禁止触碰路径或 glob（可重复传入；未传时使用默认安全基线）",
+                metavar="PATH",
+                value_kind="path",
+                action="append",
+            ),
             _OPT_JSON,
         ),
         examples=(
             'workflow-cli task new -t "修复登录边界检验"',
             'workflow-cli task new -l L2 -r R2 -t "重构并发调度器"',
+            'workflow-cli task new -l L0 -t "补录前端截图" --scope "docs/reports/**" --gate "pytest -q"',
         ),
     ),
     CommandSpec(

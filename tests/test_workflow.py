@@ -2120,20 +2120,83 @@ class WorkflowLifecycleTests(unittest.TestCase):
             self.assertFalse((proj / ".agents" / "skills" / "task-brief-writer").exists())
             self.assertFalse((proj / "AgentContext" / "Tasks" / "Templates" / "ContextUpdateProposal.md").exists())
 
-            # Preserved historical task + ProjectBoard + staged custom v4 doc in Workflow/LegacyV4/
+            # Preserved historical task + ProjectBoard + direct v4->v5 Knowledge migration
             self.assertTrue((proj / "AgentContext" / "Tasks" / "GD-2026-0001" / "Acceptance.md").is_file())
             self.assertIn("GD-2026-0001", (proj / "AgentContext" / "ProjectBoard.md").read_text(encoding="utf-8"))
-            staged_arch = proj / "AgentContext" / "Workflow" / "LegacyV4" / "Architecture.md"
-            self.assertTrue(staged_arch.is_file())
-            self.assertEqual(staged_arch.read_bytes(), custom_arch)
-            self.assertIn("AgentContext/Workflow/LegacyV4/Architecture.md", payload["v4_migrated_legacy"])
+            direct_arch = proj / "AgentContext" / "Knowledge" / "Architecture.md"
+            self.assertTrue(direct_arch.is_file())
+            self.assertEqual(direct_arch.read_bytes(), custom_arch)
+            self.assertFalse((proj / "AgentContext" / "Workflow" / "LegacyV4" / "Architecture.md").exists())
 
-            # Fresh v5.0 Knowledge + Workflow + 7 skills + doctor OK
+            # Fresh v5.0 Knowledge + Workflow + 5 core skills (no Unity skills on generic project) + doctor OK
             self.assertTrue((proj / "AgentContext" / "Workflow" / "WorkflowLock.toml").is_file())
             self.assertTrue((proj / "AgentContext" / "Workflow" / "RoleModelPolicy.md").is_file())
-            self.assertTrue((proj / "AgentContext" / "Knowledge" / "Architecture.md").is_file())
+            self.assertFalse((proj / ".agents" / "skills" / "unity2d-architect").exists())
+            self.assertFalse((proj / ".agents" / "skills" / "game-systems-designer").exists())
             doc = _run("doctor", str(proj), "--json")
             self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+
+    def test_profile_scoped_skills_and_node_web_fullstack_layer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Full-stack Python + frontend/package.json auto-detects python + node-web
+            fullstack = root / "fullstack-app"
+            (fullstack / "src").mkdir(parents=True)
+            (fullstack / "pyproject.toml").write_text(
+                '[project]\nname = "demo"\n[tool.ruff]\nexclude = ["AgentContext"]\n',
+                encoding="utf-8",
+            )
+            (fullstack / "frontend").mkdir(parents=True)
+            (fullstack / "frontend" / "package.json").write_text('{"name":"web"}\n', encoding="utf-8")
+
+            attached = _run("project", "attach", str(fullstack), "-y", "--json")
+            self.assertEqual(attached.returncode, 0, attached.stdout + attached.stderr)
+            payload = json.loads(attached.stdout)
+            layer_ids = [item["id"] for item in payload["layers"]]
+            self.assertEqual(layer_ids, ["core", "generic", "python", "node-web"])
+
+            # Non-Unity project only receives 5 universal skills (no Unity/Game skills)
+            installed_skills = {p.name for p in (fullstack / ".agents" / "skills").iterdir() if p.is_dir()}
+            self.assertEqual(
+                installed_skills,
+                {
+                    "secretary-router",
+                    "planner-orchestrator",
+                    "worker-engine",
+                    "watchdog-inspector",
+                    "software-architect",
+                },
+            )
+            agents_text = (fullstack / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("Node / Web 前端工程约束", agents_text)
+            self.assertLessEqual(len(agents_text.splitlines()), 100)
+            build_text = (fullstack / "AgentContext" / "Knowledge" / "BuildAndTest.md").read_text(encoding="utf-8")
+            self.assertIn("npm --prefix frontend run typecheck", build_text)
+            self.assertIn("环境与工具链基线", build_text)
+            doc = _run("project", "doctor", str(fullstack), "--json")
+            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+            self.assertEqual(json.loads(doc.stdout)["status"], "ok")
+
+            # 2. Unity2D project receives all 7 skills (5 universal + 2 Unity/Game advisors)
+            unity = root / "unity-app"
+            (unity / "Assets").mkdir(parents=True)
+            (unity / "ProjectSettings").mkdir(parents=True)
+            (unity / "ProjectSettings" / "ProjectVersion.txt").write_text("m_EditorVersion: 6000.0\n", encoding="utf-8")
+            (unity / "Packages").mkdir(parents=True)
+            (unity / "Packages" / "manifest.json").write_text('{"dependencies":{}}\n', encoding="utf-8")
+            u_res = _run(
+                "project", "attach", str(unity),
+                "--layers", "core,generic,unity2d",
+                "--accept-protected", "-y", "--json",
+            )
+            self.assertEqual(u_res.returncode, 0, u_res.stdout + u_res.stderr)
+            u_skills = {p.name for p in (unity / ".agents" / "skills").iterdir() if p.is_dir()}
+            self.assertIn("unity2d-architect", u_skills)
+            self.assertIn("game-systems-designer", u_skills)
+            self.assertEqual(len(u_skills), 7)
+            u_doc = _run("project", "doctor", str(unity), "--json")
+            self.assertEqual(u_doc.returncode, 0, u_doc.stdout + u_doc.stderr)
 
 
 if __name__ == "__main__":

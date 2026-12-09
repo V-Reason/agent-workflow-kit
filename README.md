@@ -29,6 +29,10 @@ python scripts/workflow-cli.py project create ../my-python \
 python scripts/workflow-cli.py project attach ../existing-python \
   --layers core,generic,python -y
 
+# 现有 Python + 前端全栈项目（可叠加 node-web）
+python scripts/workflow-cli.py project attach ../existing-fullstack \
+  --layers core,generic,python,node-web -y
+
 # 现有 Unity 项目（新建 Unity 空工程仍由 Unity Hub 完成）
 python scripts/workflow-cli.py project attach ../my-game \
   --layers core,generic,unity2d -y
@@ -46,7 +50,7 @@ AgentContext/
   Knowledge/                       # 【3. 静态知识域】Architecture · ModuleMap · BuildAndTest · Dependencies · DecisionLog · KnownIssues
   Tasks/                           # 【4. 单任务事务域】Templates/ · tsk-NN/
 scripts/workflow-cli.py            # 统一 CLI（含 scripts/workflow_kit/）
-.agents/skills/                    # 7 个正交技能（4 核心角色 + 3 规划期只读顾问）
+.agents/skills/                    # 按层分发正交技能（通用 5 技能；unity2d 叠加 2 技能）
 ```
 
 ## 标准任务工作流（Agent-First 零拷贝）

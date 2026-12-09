@@ -287,8 +287,10 @@ def _run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
     environment["GIT_OPTIONAL_LOCKS"] = "0"
     return subprocess.run(
-        ["git", "-C", str(root), *args],
+        ["git", "-c", "core.quotepath=false", "-C", str(root), *args],
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
         env=environment,

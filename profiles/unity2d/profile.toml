@@ -1,6 +1,6 @@
 schema_version = 1
 id = "unity2d"
-version = "5.0.0"
+version = "5.1.0"
 display_name = "Unity 2D Workflow"
 description = "现有 Unity 项目的编码规范、静态审计、构建门禁与受保护包配置"
 requires = ["generic"]
@@ -42,6 +42,18 @@ type = "managed_block"
 source = "blocks/BUILD_AND_TEST.md"
 target = "AgentContext/Knowledge/BuildAndTest.md"
 block_id = "unity2d"
+
+[[actions]]
+type = "copy_tree"
+source = "kit:skills/unity2d-architect"
+target = ".agents/skills/unity2d-architect"
+ownership = "KIT_OWNED"
+
+[[actions]]
+type = "copy_tree"
+source = "kit:skills/game-systems-designer"
+target = ".agents/skills/game-systems-designer"
+ownership = "KIT_OWNED"
 
 [[actions]]
 type = "copy_tree"

@@ -31,6 +31,7 @@ BUILTIN_LAYERS: tuple[tuple[str, str], ...] = (
     ("generic", "通用代码仓规则"),
     ("python", "Python 项目规则"),
     ("python-starter", "Python 示例项目（仅 create）"),
+    ("node-web", "Node/TS/React/Vite 前端与全栈规则"),
     ("unity2d", "Unity 2D 规则"),
     ("unity2d-starter", "Unity 2D 引导工程（仅 create）"),
 )

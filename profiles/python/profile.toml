@@ -1,6 +1,6 @@
 schema_version = 1
 id = "python"
-version = "5.0.0"
+version = "5.1.0"
 display_name = "Python Project"
 description = "现有 Python 项目的编码规范、构建门禁与 AgentContext 工具隔离"
 requires = ["generic"]

@@ -10,8 +10,7 @@ Conclusion: PASS
 ## 1. Preflight & Actual Changes
 - Preflight: APPROVED vNN 已核对；工作区状态与边界确认无冲突
 - Planned Writes:
-  - MODIFY `<路径、目录前缀或 glob 模式>`
-  - CREATE `<路径、目录前缀或 glob 模式>`
+  - 同批准边界（或列出更细子集：MODIFY / CREATE `<路径、目录前缀或 glob 模式>`）
 - Actual Changes:
   - Created: <路径列表或 none>
   - Modified: <路径列表或 none>

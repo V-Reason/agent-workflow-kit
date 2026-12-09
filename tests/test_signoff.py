@@ -492,6 +492,205 @@ class SignoffAndBlueprintTests(unittest.TestCase):
         self.assertTrue(payload["l0"])
         self.assertEqual(payload["decision"], "ACCEPT")
 
+    def test_utf8_non_ascii_filenames_in_git_diff_and_stage(self) -> None:
+        tmp, project, task_dir, base_commit, profile, profile_hash = self._setup_project()
+        self.addCleanup(tmp.cleanup)
+
+        doc_dir = project / "docs" / "reports" / "assgts_2"
+        doc_dir.mkdir(parents=True, exist_ok=True)
+        chinese_a = doc_dir / "演示视频分镜与OBS录制脚本.md"
+        chinese_b = doc_dir / "PPT制作设计脚本.md"
+        chinese_a.write_text("# 演示脚本\n", encoding="utf-8")
+        chinese_b.write_text("# PPT 脚本\n", encoding="utf-8")
+
+        l0_res = _run_cli("task", "new", str(project), "-l", "L0", "-t", "中文路径文档", "--json")
+        self.assertEqual(l0_res.returncode, 0, l0_res.stdout + l0_res.stderr)
+        l0_dir = Path(json.loads(l0_res.stdout)["task_dir"])
+        (l0_dir / "TaskBrief.md").write_text(
+            "# TASK BRIEF (L0) — tsk-02\n"
+            f"Task ID: tsk-02 / Task Level: L0 / Workflow Version: v5.0 / Base Commit: {base_commit}\n"
+            f"Project Profile: {profile}\n"
+            f"Profile Hash: {profile_hash}\n"
+            f'目标与验收: WORKER_AUTOMATABLE / WORKER / `{sys.executable} -c "print(123)"`\n'
+            "文件边界: CREATE `docs/**`; FORBIDDEN `pyproject.toml`; Computer-Use Authorization: NONE\n",
+            encoding="utf-8",
+        )
+        exec_text = _exec_report_text("tsk-02", include_ceo_ac=False).replace(
+            "  - CREATE `src/core/kernel.py`\n- Actual Changes:\n  - Created: `src/core/kernel.py`",
+            "  - CREATE `docs/**`\n- Actual Changes:\n  - Created: `docs/reports/assgts_2/演示视频分镜与OBS录制脚本.md`, `docs/reports/assgts_2/PPT制作设计脚本.md`",
+        )
+        (l0_dir / "ExecutionReport-A01.md").write_text(exec_text, encoding="utf-8")
+
+        import os
+
+        env_no_utf8 = os.environ.copy()
+        env_no_utf8.pop("PYTHONUTF8", None)
+        env_no_utf8.pop("PYTHONIOENCODING", None)
+
+        def run_default_encoding(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, str(_CLI), *args],
+                cwd=project,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+                env=env_no_utf8,
+                check=False,
+            )
+
+        stage_res = run_default_encoding("task", "stage", "tsk-02", "--chat", "--role", "planner", "--json")
+        self.assertEqual(stage_res.returncode, 0, stage_res.stdout + stage_res.stderr)
+
+        verify_res = run_default_encoding("task", "verify", "tsk-02", "-l", "L0", "--json")
+        self.assertEqual(verify_res.returncode, 0, verify_res.stdout + verify_res.stderr)
+
+        accept_res = run_default_encoding(
+            "task", "accept", "tsk-02", "-l", "L0", "-d", "ACCEPT", "--note", "中文文件签收", "-y", "--json"
+        )
+        self.assertEqual(accept_res.returncode, 0, accept_res.stdout + accept_res.stderr)
+        self.assertTrue(json.loads(accept_res.stdout)["ok"])
+        self.assertIn("tsk-02", (project / "AgentContext" / "Workflow" / "Metrics.md").read_text(encoding="utf-8"))
+        self.assertIn("ARCHIVED", (project / "AgentContext" / "ProjectBoard.md").read_text(encoding="utf-8"))
+
+    def test_accept_rolls_back_on_unexpected_exception(self) -> None:
+        from unittest import mock
+        from workflow_kit.signoff import accept_task
+
+        tmp, project, _task_dir, base_commit, profile, profile_hash = self._setup_project()
+        self.addCleanup(tmp.cleanup)
+        l0_res = _run_cli("task", "new", str(project), "-l", "L0", "-t", "Atomic Check", "--json")
+        l0_dir = Path(json.loads(l0_res.stdout)["task_dir"])
+        (l0_dir / "TaskBrief.md").write_text(
+            "# TASK BRIEF (L0) — tsk-02\n"
+            f"Task ID: tsk-02 / Task Level: L0 / Workflow Version: v5.0 / Base Commit: {base_commit}\n"
+            f"Project Profile: {profile}\n"
+            f"Profile Hash: {profile_hash}\n"
+            f'目标与验收: WORKER_AUTOMATABLE / WORKER / `{sys.executable} -c "print(123)"`\n'
+            "文件边界: MODIFY `src/app/**`; FORBIDDEN `pyproject.toml`; Computer-Use Authorization: NONE\n",
+            encoding="utf-8",
+        )
+        (l0_dir / "ExecutionReport-A01.md").write_text(
+            _exec_report_text("tsk-02", include_ceo_ac=False),
+            encoding="utf-8",
+        )
+        self.assertEqual(_run_cli("task", "verify", str(l0_dir), "-l", "L0", "--json").returncode, 0)
+
+        acc_path = l0_dir / "Acceptance.md"
+        board_path = project / "AgentContext" / "ProjectBoard.md"
+        metrics_path = project / "AgentContext" / "Workflow" / "Metrics.md"
+        before_acc = acc_path.read_bytes()
+        before_board = board_path.read_bytes()
+        before_metrics = metrics_path.read_bytes()
+
+        with mock.patch("workflow_kit.signoff.upsert_board_ticket", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                accept_task(l0_dir, decision="ACCEPT", note="should rollback", l0=True, yes=True, as_json=True)
+
+        self.assertEqual(acc_path.read_bytes(), before_acc)
+        self.assertEqual(board_path.read_bytes(), before_board)
+        self.assertEqual(metrics_path.read_bytes(), before_metrics)
+
+    def test_v51_branch_parsing_l0_zero_friction_metrics_rollup_and_knowledge_hints(self) -> None:
+        tmp, project, task_dir, base_commit, profile, profile_hash = self._setup_project()
+        self.addCleanup(tmp.cleanup)
+
+        # 1. Approve with `ai/tsk-01 / <sha>` must record full `ai/tsk-01` (not truncated `ai`)
+        plan_text = _plan_text(
+            "tsk-01",
+            profile=profile,
+            profile_hash=profile_hash,
+            base_commit=base_commit,
+        )
+        plan_text = (
+            plan_text.replace(
+                f"- Branch / Base Commit: main / {base_commit}",
+                f"- Branch / Base Commit: ai/tsk-01 / {base_commit}",
+            )
+            .replace(
+                "- MODIFY `src/app/**`",
+                "- CREATE `pyproject.toml`\n- MODIFY `src/app/**`",
+            )
+            .replace("- `pyproject.toml`\n", "- `AGENTS.md`\n")
+        )
+        (task_dir / "Plan-v01.md").write_text(plan_text, encoding="utf-8")
+        app = _run_cli("task", "approve", str(task_dir), "-y", "--json")
+        self.assertEqual(app.returncode, 0, app.stdout + app.stderr)
+        board = (project / "AgentContext" / "ProjectBoard.md").read_text(encoding="utf-8")
+        self.assertIn("| ai/tsk-01 |", board)
+
+        # 2. Create pyproject.toml + src/core/kernel.py, verify & accept -> CEO summary updated,
+        #    no "ACCEPT: 无", Periodic Summary populated, Knowledge Sync hints emitted
+        (project / "pyproject.toml").write_text('[project]\nname = "demo"\nversion = "0.2.0"\n', encoding="utf-8")
+        (project / "src" / "core").mkdir(parents=True, exist_ok=True)
+        (project / "src" / "core" / "kernel.py").write_text("VALUE = 99\n", encoding="utf-8")
+        (task_dir / "ExecutionReport-A01.md").write_text(
+            _exec_report_text("tsk-01", include_ceo_ac=True).replace(
+                "- Planned Writes:\n  - CREATE `src/core/kernel.py`",
+                "- Planned Writes:\n  - 同批准边界",
+            ),
+            encoding="utf-8",
+        )
+        ver = _run_cli("task", "verify", str(task_dir), "--json")
+        self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
+        acc = _run_cli("task", "accept", str(task_dir), "-d", "ACCEPT", "-y", "--json")
+        self.assertEqual(acc.returncode, 0, acc.stdout + acc.stderr)
+        acc_payload = json.loads(acc.stdout)
+        hint_files = {item["file"] for item in acc_payload["knowledge_sync_hints"]}
+        self.assertIn("AgentContext/Knowledge/Dependencies.md", hint_files)
+        self.assertIn("AgentContext/Knowledge/Architecture.md", hint_files)
+
+        acc_md = (task_dir / "Acceptance.md").read_text(encoding="utf-8")
+        self.assertIn("CEO 已签收（PASS）", acc_md)
+        self.assertNotIn("| PASS | 待 CEO 签收 |", acc_md)
+
+        board_after = (project / "AgentContext" / "ProjectBoard.md").read_text(encoding="utf-8")
+        self.assertNotIn("ACCEPT: 无", board_after)
+
+        metrics = (project / "AgentContext" / "Workflow" / "Metrics.md").read_text(encoding="utf-8")
+        self.assertIn("1/1 (100%)", metrics)
+
+        # Doctor should now WARN about unfilled Knowledge placeholders after completed task!
+        doc = _run_cli("project", "doctor", str(project), "--json")
+        self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+        doc_payload = json.loads(doc.stdout)
+        self.assertEqual(doc_payload["status"], "warn")
+        self.assertTrue(any("空白模板占位符" in w for w in doc_payload["warnings"]))
+
+        # Commit tsk-01 changes so L0 tsk-02 has a clean base commit
+        subprocess.run(["git", "add", "."], cwd=project, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "tsk-01"], cwd=project, check=True)
+
+        # 3. L0 zero-friction path: --scope ALLOW + no ExecutionReport-A01.md!
+        l0_new = _run_cli(
+            "task", "new", str(project),
+            "-l", "L0",
+            "-t", "补充报告配图",
+            "--scope", "docs/**",
+            "--json",
+        )
+        self.assertEqual(l0_new.returncode, 0, l0_new.stdout + l0_new.stderr)
+        l0_payload = json.loads(l0_new.stdout)
+        l0_dir = Path(l0_payload["task_dir"])
+        l0_brief = (l0_dir / "TaskBrief.md").read_text(encoding="utf-8")
+        self.assertIn("CEO_MANUAL_ACCEPTANCE / CEO / MANUAL: 补充报告配图", l0_brief)
+        self.assertIn("ALLOW `docs/**`", l0_brief)
+
+        # Create a brand new file under docs/ without writing ExecutionReport-A01.md
+        (project / "docs").mkdir(exist_ok=True)
+        (project / "docs" / "fig.md").write_text("# fig\n", encoding="utf-8")
+        l0_ver = _run_cli("task", "verify", str(l0_dir), "-l", "L0", "--json")
+        self.assertEqual(l0_ver.returncode, 0, l0_ver.stdout + l0_ver.stderr)
+        self.assertEqual(json.loads(l0_ver.stdout)["verdict"], "PASS")
+
+        l0_acc = _run_cli("task", "accept", str(l0_dir), "-l", "L0", "-d", "ACCEPT", "-y", "--json")
+        self.assertEqual(l0_acc.returncode, 0, l0_acc.stdout + l0_acc.stderr)
+        board_l0 = (project / "AgentContext" / "ProjectBoard.md").read_text(encoding="utf-8")
+        self.assertIn("docs/fig.md", board_l0)
+        metrics_l0 = (project / "AgentContext" / "Workflow" / "Metrics.md").read_text(encoding="utf-8")
+        self.assertIn("| L0 |", metrics_l0)
+        self.assertIn("2/2 (100%)", metrics_l0)
+
 
 if __name__ == "__main__":
     unittest.main()

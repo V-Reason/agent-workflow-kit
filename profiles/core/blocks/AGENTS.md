@@ -19,6 +19,6 @@
 
 ## 角色读取边界与双层门禁
 
-- **技能**：位于 `.agents/skills/`（7 个正交技能）；Worker 施工期独载 `worker-engine`，**禁读** `Workflow/*`、`Knowledge/DecisionLog.md`、`ProjectBoard.md` 及其他历史 `Tasks/*`。
-- **流程**：`task new` → Planner（`0+6` Plan，默认 `CONTRACT_ONLY`）→ CEO `task approve` → Worker（`A01–A03`，4 章报告只引 `AC-ID`）→ CLI `task verify`（0-Token 实跑门禁 + Diff 审计）→ L2 按需独立 Watchdog 语义审计 → CEO `task accept`（自动刷看板与 Metrics）。
+- **技能**：位于 `.agents/skills/`（按 Profile 层分发：通用 5 技能；Unity2D 叠加 2 技能）；Worker 施工期独载 `worker-engine`，**禁读** `Workflow/*`、`Knowledge/DecisionLog.md`、`ProjectBoard.md` 及其他历史 `Tasks/*`。
+- **流程**：`task new` → Planner（`0+6` Plan，默认 `CONTRACT_ONLY`）→ CEO `task approve` → Worker（`A01–A03`，4 章报告支持 `- 同批准边界`；L0 可省报告）→ CLI `task verify`（0-Token 实跑门禁 + Diff 审计）→ L2 按需独立 Watchdog 语义审计 → CEO `task accept`（自动刷看板、汇总 Metrics 并提示 Knowledge 同步）。
 - **核心命令（支持短 ID `tsk-NN`；详参 `--help`）**：`task new [-l L0..L3] [-t]` / `task rm` / `task list` / `task validate --role planner|worker|watchdog|archive` / `task approve [--watchdog|--no-watchdog]` / `task verify` / `task accept -d` / `task stage --chat` / `project doctor`。

@@ -245,14 +245,15 @@ def git_worktree_dirty(root: Path) -> bool:
     import subprocess
 
     result = subprocess.run(
-        ["git", "-C", str(root), "status", "--porcelain"],
+        ["git", "-c", "core.quotepath=false", "-C", str(root), "status", "--porcelain"],
         text=True,
         encoding="utf-8",
+        errors="replace",
         capture_output=True,
         env=environment,
         check=False,
     )
-    return result.returncode != 0 or bool(result.stdout.strip())
+    return result.returncode != 0 or bool((result.stdout or "").strip())
 
 
 def has_git_lfs() -> bool:

@@ -29,15 +29,16 @@ description: v5.0 隔离施工员 Worker（Agent 模式，施工期独载）。�
 
 ## 三、最小施工、蓝图保真与 A01–A03 熔断
 
-- 在 `ai/tsk-NN` 独立分支（或批准基线）实施最小、可回滚改动；不顺手重构范围外代码，不删减或弱化既有断言。
-- **Core Code Blueprint: LOCKED 纪律**：若批准记录锁定了 `BP-01..BP-NN`，优先 `VERBATIM` 原样落盘核心算法/契约；仅外围导入/注解/格式微调标 `COSMETIC` 并在报告注明。若发现蓝图与工程事实冲突，立即停在只读态升级给 Planner（不计尝试额度）。
+- 在 `ApprovalRecord.md` 指定的分支/基线实施最小、可回滚改动；不顺手重构范围外代码，不删减或弱化既有断言。
+- **Core Code Blueprint: LOCKED 纪律**：若批准记录锁定了 `BP-01..BP-NN`，优先 `VERBATIM` 原样落盘核心算法/契约；仅由 `ruff format`/`prettier` 等自动格式化器产生的纯换行/空白调整直接视为 `VERBATIM`，仅外围导入/类型注解微调标 `COSMETIC` 并在报告注明。若发现蓝图与工程事实冲突，立即停在只读态升级给 Planner（不计尝试额度）。
 - **Computer-Use 闸门**：默认只跑 CLI/测试/无头工具；仅当 `ApprovalRecord.md` 含完整 `AUTHORIZED: TARGET=...; ACTIONS=...; SCOPE=...` 三段授权时方可操作专用 UI。
 - **尝试上限 A01–A03**：A01 首次实施，A02/A03 仅限有证据的范围内修复；连续两轮无验证进展或第 3 次仍失败立即停止。
 
 ## 四、产出 4 章精简 `ExecutionReport-Axx.md`
 
 严格遵循 `AgentContext/Tasks/Templates/ExecutionReport-A01.md`（4 章，禁止冗长复述）：
-1. **## 1. Preflight & Actual Changes**：简述核对结果、列出 `Planned Writes`（支持精确路径、目录前缀如 `src/app/` 或 glob 如 `tests/**/*.py`）、`Actual Changes` 与 `Computer-Use Used/Authorization`。
+1. **## 1. Preflight & Actual Changes**：简述核对结果、填写 `Planned Writes`（可直接写 `- 同批准边界` 继承 `ApprovalRecord.md` 边界免机械复抄，或列出更细子集）、`Actual Changes` 与 `Computer-Use Used/Authorization`。
+   - **L0 快速通道说明**：L0 任务可省略独立 `ExecutionReport-A01.md`，直接由 `task verify <id> -l L0` 实跑门禁并按 `TaskBrief.md` `文件边界` 审计 Git Diff。
 2. **## 2. Gate & AC Evidence**：
    - **硬纪律**：只引用 `AC-01..NN` 编号，**严禁复抄 Plan 中的 AC 题干**；同一条命令与关键指标只允许出现一次（表列：`AC | Command | Exit Code | Result | Key Output / Evidence`）。
    - 若启用 `LOCKED` 蓝图，在本节末追加 `### Blueprint Fidelity`（`Unit | Target Path | Fidelity | Notes`）。

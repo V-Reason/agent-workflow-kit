@@ -38,6 +38,7 @@ from .validate_handover import (
     _normalize_value,
     _parse_acceptance_contract,
     _parse_forbidden_item,
+    _parse_l0_scope,
     _parse_plan_blueprint,
     _parse_scope_item,
     _plan_blueprint_mode,
@@ -45,6 +46,7 @@ from .validate_handover import (
     _read,
     _section_text,
     _subheading_bullets,
+    audit_git_diff,
     validate,
 )
 
@@ -76,6 +78,32 @@ def _default_approver(project_root: Path) -> str:
     except (OSError, subprocess.SubprocessError):
         pass
     return "CEO"
+
+
+def _detect_current_branch(project_root: Path) -> str:
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            cwd=project_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        branch = (proc.stdout or "").strip()
+        if proc.returncode == 0 and branch and branch != "HEAD":
+            return branch
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "main"
+
+
+def _extract_branch_from_field(branch_base_commit: str, project_root: Path) -> str:
+    parts = re.split(r"\s+/\s+", branch_base_commit.strip(), maxsplit=1)
+    if len(parts) == 2 and parts[0].strip():
+        return parts[0].strip()
+    return _detect_current_branch(project_root)
 
 
 def _project_root_hint(task_dir: Path) -> Path:
@@ -282,7 +310,8 @@ def approve_task(
     branch_base_commit = _normalize_value(
         _field_value(plan_text, "Base Commit") or ""
     )
-    branch_name = branch_base_commit.split("/", 1)[0].strip() if "/" in branch_base_commit else f"ai/{resolved_dir.name}"
+    project_root = _project_root_hint(resolved_dir)
+    branch_name = _extract_branch_from_field(branch_base_commit, project_root)
     level_match = TASK_LEVEL_FIELD_RE.search(plan_text)
     task_level = f"L{level_match.group(1)}" if level_match else "L1"
 
@@ -305,7 +334,6 @@ def approve_task(
 
     clean_conditions = conditions.strip() if conditions and conditions.strip() else "无"
     decision = "APPROVED WITH CONDITIONS" if clean_conditions != "无" else "APPROVED"
-    project_root = _project_root_hint(resolved_dir)
     final_approver = (
         approver.strip()
         if approver and approver.strip()
@@ -349,26 +377,30 @@ def approve_task(
         approval_time=approval_time,
     )
 
-    latest_plan.write_text(updated_plan, encoding="utf-8")
-    approval_path.write_text(approval_content, encoding="utf-8")
+    try:
+        latest_plan.write_text(updated_plan, encoding="utf-8")
+        approval_path.write_text(approval_content, encoding="utf-8")
 
-    post_report = validate(resolved_dir, "worker")
-    if not post_report.ok:
+        post_report = validate(resolved_dir, "worker")
+        if not post_report.ok:
+            _restore_files(snapshots)
+            _emit_report(post_report, as_json=as_json, rolled_back=True)
+            return 1
+
+        upsert_board_ticket(
+            project_root,
+            task_id=resolved_dir.name,
+            level=task_level,
+            status="EXECUTING",
+            branch=branch_name,
+            plan_version=f"v{latest_ver}",
+            modules=_modules_summary(writes),
+            summary=f"已批准 v{latest_ver}（{verification_mode}），施工中",
+        )
+        clear_board_attention(project_root, resolved_dir.name)
+    except Exception:
         _restore_files(snapshots)
-        _emit_report(post_report, as_json=as_json, rolled_back=True)
-        return 1
-
-    upsert_board_ticket(
-        project_root,
-        task_id=resolved_dir.name,
-        level=task_level,
-        status="EXECUTING",
-        branch=branch_name,
-        plan_version=f"v{latest_ver}",
-        modules=_modules_summary(writes),
-        summary=f"已批准 v{latest_ver}（{verification_mode}），施工中",
-    )
-    clear_board_attention(project_root, resolved_dir.name)
+        raise
 
     if as_json:
         payload = json.loads(post_report.to_json())
@@ -441,6 +473,7 @@ def _update_acceptance_ac_table(
     header_cols: list[str] | None = None
     ac_idx = -1
     res_idx = -1
+    summary_idx = -1
     changes: list[tuple[str, str, str]] = []
     out_lines: list[str] = []
 
@@ -455,6 +488,8 @@ def _update_acceptance_ac_table(
                     header_cols = norm_cells
                     ac_idx = norm_cells.index("AC")
                     res_idx = norm_cells.index("Result")
+                    if "Output Summary" in norm_cells:
+                        summary_idx = norm_cells.index("Output Summary")
                 out_lines.append(line)
                 continue
             if all(re.fullmatch(r":?-{3,}:?", c.replace(" ", "")) for c in norm_cells):
@@ -466,6 +501,14 @@ def _update_acceptance_ac_table(
                     old_val = _normalize_value(raw_cells[res_idx])
                     new_val = updates[ac_id]
                     raw_cells[res_idx] = new_val
+                    if summary_idx >= 0:
+                        current_summary = _normalize_value(raw_cells[summary_idx])
+                        if current_summary in {"待 CEO 签收", "待 GUI/人工核验", "-", ""}:
+                            raw_cells[summary_idx] = (
+                                "CEO 已签收（PASS）"
+                                if new_val == "PASS"
+                                else f"CEO 复核（{new_val}）"
+                            )
                     changes.append((ac_id, old_val, new_val))
                     out_lines.append("| " + " | ".join(raw_cells) + " |" + ending)
                     continue
@@ -509,6 +552,106 @@ def _upsert_signoff_section(
     if pattern.search(text):
         return pattern.sub(section_block, text, count=1)
     return text.rstrip() + "\n\n" + section_block
+
+
+_DEPENDENCY_MANIFEST_NAMES = frozenset(
+    {
+        "pyproject.toml",
+        "uv.lock",
+        "requirements.txt",
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "cargo.toml",
+        "go.mod",
+        "manifest.json",
+    }
+)
+_BUILD_CONFIG_NAMES = frozenset(
+    {
+        "pyproject.toml",
+        "package.json",
+        "vite.config.ts",
+        "vite.config.js",
+        "tsconfig.json",
+        "makefile",
+        "justfile",
+        "pytest.ini",
+        "ruff.toml",
+    }
+)
+_SOURCE_ROOT_PREFIXES = (
+    "src/",
+    "frontend/src/",
+    "app/",
+    "lib/",
+    "pkg/",
+    "assets/scripts/",
+)
+_KNOWLEDGE_INIT_MARKERS: dict[str, tuple[str, ...]] = {
+    "AgentContext/Knowledge/Architecture.md": ("<待填写>", "<用可观察行为描述核心定位。>"),
+    "AgentContext/Knowledge/ModuleMap.md": ("`<path>`", "`<module>`"),
+}
+
+
+def _detect_knowledge_sync_hints(
+    project_root: Path,
+    business_changes: list[tuple[str, str]],
+) -> list[dict[str, str]]:
+    """0-token deterministic advisor flagging which AgentContext/Knowledge/ files may need syncing."""
+    hints: list[dict[str, str]] = []
+    seen_targets: set[str] = set()
+
+    def _add(target: str, reason: str) -> None:
+        if target not in seen_targets:
+            seen_targets.add(target)
+            hints.append({"file": target, "reason": reason})
+
+    dep_hits: list[str] = []
+    created_modules: list[str] = []
+    build_hits: list[str] = []
+    for status, rel_path in business_changes:
+        norm = rel_path.replace("\\", "/")
+        lower_name = Path(norm).name.lower()
+        lower_path = norm.lower()
+        if lower_name in _DEPENDENCY_MANIFEST_NAMES or lower_path.endswith("packages/manifest.json"):
+            dep_hits.append(norm)
+        if lower_name in _BUILD_CONFIG_NAMES:
+            build_hits.append(norm)
+        if status == "A" and any(lower_path.startswith(p) for p in _SOURCE_ROOT_PREFIXES):
+            created_modules.append(norm)
+
+    if dep_hits:
+        _add(
+            "AgentContext/Knowledge/Dependencies.md",
+            f"检测到依赖清单变更（{', '.join(sorted(set(dep_hits))[:3])}）",
+        )
+    if created_modules:
+        _add(
+            "AgentContext/Knowledge/ModuleMap.md",
+            f"新增 {len(created_modules)} 个源码模块（如 {created_modules[0]}）",
+        )
+        if len(created_modules) >= 3:
+            _add(
+                "AgentContext/Knowledge/Architecture.md",
+                f"本次新增 {len(created_modules)} 个源码模块，建议核对分层与主数据流是否变化",
+            )
+    if build_hits:
+        _add(
+            "AgentContext/Knowledge/BuildAndTest.md",
+            f"构建/测试配置变更（{', '.join(sorted(set(build_hits))[:3])}），建议核对门禁真值命令",
+        )
+
+    for rel, markers in _KNOWLEDGE_INIT_MARKERS.items():
+        path = project_root / rel
+        if not path.is_file():
+            continue
+        content = path.read_text(encoding="utf-8", errors="replace")
+        if any(m in content for m in markers):
+            _add(rel, "仍为空白初始化模板占位符，建议首次回填以避免 Planner 重复全仓扫描")
+
+    return hints
 
 
 def _extract_violations_count(acceptance_text: str) -> int:
@@ -628,79 +771,111 @@ def accept_task(
         note=clean_note,
         changes=changes,
     )
-    acceptance_path.write_text(updated, encoding="utf-8")
+    try:
+        acceptance_path.write_text(updated, encoding="utf-8")
 
-    post_report = validate(resolved_dir, "archive", l0=l0)
-    if not post_report.ok:
+        post_report = validate(resolved_dir, "archive", l0=l0)
+        if not post_report.ok:
+            _restore_files(snapshots)
+            _emit_report(post_report, as_json=as_json, rolled_back=True)
+            return 1
+
+        # Compute objective metrics and auto-update ProjectBoard + Workflow/Metrics.md
+        plan_path, _ = _find_latest(resolved_dir, PLAN_FILE_PATTERN)
+        exec_path, _ = _find_latest(resolved_dir, EXEC_REPORT_PATTERN)
+        if plan_path is not None:
+            plan_ver_num = int(PLAN_FILE_PATTERN.match(plan_path.name).group(1))  # type: ignore[union-attr]
+            plan_ver = f"v{plan_ver_num:02d}"
+            first_pass_approve = "YES" if plan_ver_num == 1 else "NO"
+            level_match = TASK_LEVEL_FIELD_RE.search(_read(plan_path))
+            task_level = f"L{level_match.group(1)}" if level_match else ("L0" if l0 else "L1")
+        else:
+            plan_ver = "L0-mini"
+            first_pass_approve = "N/A"
+            task_level = "L0"
+
+        if exec_path is not None:
+            attempt_num = int(EXEC_REPORT_PATTERN.match(exec_path.name).group(1))  # type: ignore[union-attr]
+            attempt_label = f"A0{attempt_num}"
+        elif l0:
+            attempt_num = 1
+            attempt_label = "L0"
+        else:
+            attempt_num = 0
+            attempt_label = "-"
+
+        accepted_ok = canonical_decision in {"ACCEPT", "ACCEPT WITH FOLLOW-UP"}
+        first_pass_worker = "YES" if (attempt_num == 1 and accepted_ok) else "NO"
+        violations = _extract_violations_count(updated)
+        ver_mode = _effective_verification_mode(resolved_dir, l0=l0)
+        board_summary = (
+            canonical_decision
+            if clean_note == "无"
+            else f"{canonical_decision}: {clean_note}"
+        )
+        board_modules: str | None = None
+        diff_audit = audit_git_diff(resolved_dir, l0=l0)
+        if plan_path is None:
+            if diff_audit.business_changes:
+                changed_paths = sorted({p for _, p in diff_audit.business_changes})
+                preview = ", ".join(changed_paths[:3])
+                board_modules = preview + (" ..." if len(changed_paths) > 3 else "")
+            else:
+                brief_path = resolved_dir / "TaskBrief.md"
+                if brief_path.is_file():
+                    l0_scopes, _, _ = _parse_l0_scope(_read(brief_path))
+                    if l0_scopes:
+                        board_modules = _modules_summary(l0_scopes)
+
+        if accepted_ok:
+            upsert_board_ticket(
+                project_root,
+                task_id=resolved_dir.name,
+                level=task_level,
+                status="ARCHIVED",
+                plan_version=plan_ver,
+                modules=board_modules,
+                summary=board_summary,
+            )
+            clear_board_attention(project_root, resolved_dir.name)
+        else:
+            upsert_board_ticket(
+                project_root,
+                task_id=resolved_dir.name,
+                level=task_level,
+                status="REJECTED",
+                plan_version=plan_ver,
+                modules=board_modules,
+                summary=f"REJECT: {clean_note}" if clean_note != "无" else "REJECT",
+            )
+            upsert_board_attention(
+                project_root,
+                item="任务已驳回",
+                task_id=resolved_dir.name,
+                status="REJECTED",
+                prompt=f"驳回原因：{clean_note}",
+            )
+
+        append_metrics_row(
+            project_root,
+            task_id=resolved_dir.name,
+            level=task_level,
+            plan_version=plan_ver,
+            first_pass_approve=first_pass_approve,
+            attempt=attempt_label,
+            first_pass_worker=first_pass_worker,
+            violations=violations,
+            verification_mode="L0" if l0 else ver_mode,
+            decision=canonical_decision,
+        )
+        knowledge_sync_hints = (
+            _detect_knowledge_sync_hints(project_root, diff_audit.business_changes)
+            if accepted_ok
+            else []
+        )
+    except Exception:
         _restore_files(snapshots)
-        _emit_report(post_report, as_json=as_json, rolled_back=True)
-        return 1
-
-    # Compute objective metrics and auto-update ProjectBoard + Workflow/Metrics.md
-    plan_path, _ = _find_latest(resolved_dir, PLAN_FILE_PATTERN)
-    exec_path, _ = _find_latest(resolved_dir, EXEC_REPORT_PATTERN)
-    if plan_path is not None:
-        plan_ver_num = int(PLAN_FILE_PATTERN.match(plan_path.name).group(1))  # type: ignore[union-attr]
-        plan_ver = f"v{plan_ver_num:02d}"
-        first_pass_approve = "YES" if plan_ver_num == 1 else "NO"
-        level_match = TASK_LEVEL_FIELD_RE.search(_read(plan_path))
-        task_level = f"L{level_match.group(1)}" if level_match else ("L0" if l0 else "L1")
-    else:
-        plan_ver = "L0-mini"
-        first_pass_approve = "N/A"
-        task_level = "L0"
-
-    if exec_path is not None:
-        attempt_num = int(EXEC_REPORT_PATTERN.match(exec_path.name).group(1))  # type: ignore[union-attr]
-        attempt_label = f"A0{attempt_num}"
-    else:
-        attempt_num = 0
-        attempt_label = "-"
-
-    accepted_ok = canonical_decision in {"ACCEPT", "ACCEPT WITH FOLLOW-UP"}
-    first_pass_worker = "YES" if (attempt_num == 1 and accepted_ok) else "NO"
-    violations = _extract_violations_count(updated)
-    ver_mode = _effective_verification_mode(resolved_dir, l0=l0)
-
-    if accepted_ok:
-        upsert_board_ticket(
-            project_root,
-            task_id=resolved_dir.name,
-            level=task_level,
-            status="ARCHIVED",
-            plan_version=plan_ver,
-            summary=f"{canonical_decision}: {clean_note}",
-        )
-        clear_board_attention(project_root, resolved_dir.name)
-    else:
-        upsert_board_ticket(
-            project_root,
-            task_id=resolved_dir.name,
-            level=task_level,
-            status="REJECTED",
-            plan_version=plan_ver,
-            summary=f"REJECT: {clean_note}",
-        )
-        upsert_board_attention(
-            project_root,
-            item="任务已驳回",
-            task_id=resolved_dir.name,
-            status="REJECTED",
-            prompt=f"驳回原因：{clean_note}",
-        )
-
-    append_metrics_row(
-        project_root,
-        task_id=resolved_dir.name,
-        level=task_level,
-        plan_version=plan_ver,
-        first_pass_approve=first_pass_approve,
-        attempt=attempt_label,
-        first_pass_worker=first_pass_worker,
-        violations=violations,
-        verification_mode="L0" if l0 else ver_mode,
-        decision=canonical_decision,
-    )
+        raise
 
     if as_json:
         payload = json.loads(post_report.to_json())
@@ -716,6 +891,7 @@ def accept_task(
                     for ac_id, old, new in changes
                 ],
                 "metrics_recorded": True,
+                "knowledge_sync_hints": knowledge_sync_hints,
             }
         )
         print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -725,6 +901,13 @@ def accept_task(
             f"\n已完成 {resolved_dir.name} 终审签收（{canonical_decision}），"
             "已自动更新 ProjectBoard.md 与 Workflow/Metrics.md"
         )
+        if accepted_ok:
+            if knowledge_sync_hints:
+                print("\n[Knowledge Sync 建议] 检测到静态知识可能变更，建议按需唤醒独立 Secretary 回填：")
+                for hint in knowledge_sync_hints:
+                    print(f"  - {hint['file']}：{hint['reason']}")
+            else:
+                print("静态知识无明显结构变更，无需唤醒 Secretary。")
     return 0
 
 

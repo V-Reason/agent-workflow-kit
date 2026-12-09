@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -58,11 +59,31 @@ def _now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+_ANSI_RE = re.compile(
+    r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]"
+)
+_SUMMARY_HINT_RE = re.compile(
+    r"(?:\b\d+\s+(?:passed|failed|skipped|errors?)\b|\b(?:tests?|test files?)\s+\d+\s+passed\b|"
+    r"\b(?:all checks passed|already formatted|built in|doctor ok|success|ok)\b)",
+    re.IGNORECASE,
+)
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
+
 def _sanitize_md(text: str, max_len: int = 120) -> str:
-    cleaned = re.sub(r"\s+", " ", text.replace("|", "/").strip())
+    cleaned = re.sub(r"\s+", " ", _strip_ansi(text).replace("|", "/").strip())
     if len(cleaned) > max_len:
         return cleaned[: max_len - 3] + "..."
     return cleaned or "-"
+
+
+def _format_cmd_cell(command: str, max_len: int = 156) -> str:
+    if command == "MANUAL":
+        return "MANUAL"
+    return f"`{_sanitize_md(command, max_len)}`"
 
 
 def _extract_gate_command(raw_gate: str) -> str | None:
@@ -78,11 +99,18 @@ def _extract_gate_command(raw_gate: str) -> str | None:
 
 
 def _summarize_output(stdout: str, stderr: str, returncode: int) -> str:
-    lines = [line.strip() for line in (stdout + "\n" + stderr).splitlines() if line.strip()]
+    cleaned = _strip_ansi(stdout + "\n" + stderr)
+    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
     if not lines:
         return f"exit {returncode}"
-    tail = lines[-1]
-    return _sanitize_md(f"exit {returncode}: {tail}")
+    window = lines[-15:]
+    preferred: str | None = None
+    for candidate in reversed(window):
+        if _SUMMARY_HINT_RE.search(candidate):
+            preferred = candidate
+            break
+    summary_line = preferred or lines[-1]
+    return _sanitize_md(f"exit {returncode}: {summary_line}")
 
 
 def _run_gate_command(command: str, cwd: Path, timeout: int) -> tuple[str, str, str]:
@@ -134,10 +162,9 @@ def _render_acceptance(
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for item in gate_results:
-        cmd_cell = f"`{item.command}`" if item.command != "MANUAL" else "MANUAL"
         lines.append(
             f"| {item.ac_id} | {item.ac_class} | {item.executor} | "
-            f"{_sanitize_md(cmd_cell, 160)} | {item.exit_code} | {item.result} | "
+            f"{_format_cmd_cell(item.command, 156)} | {item.exit_code} | {item.result} | "
             f"{_sanitize_md(item.summary)} |"
         )
 
@@ -281,6 +308,14 @@ def verify_task(
 
     gate_results: list[GateRunResult] = []
     has_manual_automatable = False
+    auto_total = sum(
+        1
+        for row in contracts
+        if row["Class"] == "WORKER_AUTOMATABLE"
+        and row["Executor"] == "WORKER"
+        and _extract_gate_command(row["Gate Command / Criterion"]) is not None
+    )
+    auto_index = 0
     for row in contracts:
         ac_id = row["AC"]
         ac_class = row["Class"]
@@ -315,7 +350,22 @@ def verify_task(
                     )
                 )
             else:
+                auto_index += 1
+                if not as_json:
+                    print(
+                        f"[{auto_index}/{auto_total}] Running {ac_id}: {_sanitize_md(cmd, 80)} ...",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                t0 = time.monotonic()
                 exit_code, result, summary = _run_gate_command(cmd, project_root, timeout)
+                elapsed = time.monotonic() - t0
+                if not as_json:
+                    print(
+                        f"[{auto_index}/{auto_total}] {ac_id} -> {result} ({elapsed:.1f}s)",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                 gate_results.append(
                     GateRunResult(
                         ac_id=ac_id,
@@ -408,12 +458,16 @@ def verify_task(
                 plan_version=plan_ver,
                 summary=f"verify {verdict}（MACHINE_GATE），待 CEO 签收",
             )
+            accept_cmd = (
+                f"python scripts/workflow-cli.py task accept {resolved_dir.name} -d ACCEPT"
+                + (" -l L0" if l0 else "")
+            )
             upsert_board_attention(
                 project_root,
                 item="待 CEO 终审签收",
                 task_id=resolved_dir.name,
                 status="CEO_ACCEPTANCE",
-                prompt=f"运行 workflow-cli.py accept AgentContext/Tasks/{resolved_dir.name} --decision ACCEPT",
+                prompt=f"运行 {accept_cmd}",
             )
             if verdict == "PASS" and not any(g.result == "MANUAL" for g in gate_results):
                 # Keep the attention prompt pointing CEO to accept
@@ -464,10 +518,11 @@ def verify_task(
                 if verification_mode == "AI_WATCHDOG":
                     print("下一步：唤醒独立 L2 Watchdog 完成只读语义审计，随后运行 accept")
                 else:
-                    print(
-                        f"下一步：CEO 运行 python scripts/workflow-cli.py accept "
-                        f"AgentContext/Tasks/{resolved_dir.name} --decision ACCEPT"
+                    accept_cmd = (
+                        f"python scripts/workflow-cli.py task accept {resolved_dir.name} -d ACCEPT"
+                        + (" -l L0" if l0 else "")
                     )
+                    print(f"下一步：CEO 运行 {accept_cmd}")
     return 0 if verdict != "FAIL" else 1
 
 

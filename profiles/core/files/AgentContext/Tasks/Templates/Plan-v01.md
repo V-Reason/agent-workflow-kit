@@ -8,7 +8,7 @@
 - Project Profile: <layer_versions>
 - Profile Hash: <sha256:...>
 - Task Level: L1 / Risk Level: R1
-- Branch / Base Commit: <分支 / commit；无 Git 写可恢复副本时间>
+- Branch / Base Commit: <继承 TaskBrief 真实分支 / commit；无 Git 写可恢复副本时间>
 - Verification Mode: MACHINE_GATE
   <!-- L0/L1 默认 MACHINE_GATE；L2/R2+ 默认 AI_WATCHDOG；可由 CEO approve --watchdog / --no-watchdog 覆盖 -->
 - Computer-Use Authorization: NONE

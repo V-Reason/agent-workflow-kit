@@ -1162,8 +1162,10 @@ def _run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
     environment["GIT_OPTIONAL_LOCKS"] = "0"
     return subprocess.run(
-        ["git", "-C", str(root), *args],
+        ["git", "-c", "core.quotepath=false", "-C", str(root), *args],
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
         env=environment,
@@ -1245,14 +1247,19 @@ def _scope_patterns(scope_items: list[str], action: str) -> list[str]:
 
 def _parse_l0_scope(text: str) -> tuple[list[str], list[str], str]:
     boundary = _field_value(text, "文件边界") or ""
-    scopes = [
-        f"{match.group(1).upper()} {match.group(2)}"
-        for match in re.finditer(
-            r"(MODIFY|CREATE|DELETE)\s+`([^`]+)`",
-            boundary,
-            re.IGNORECASE,
-        )
-    ]
+    scopes: list[str] = []
+    for match in re.finditer(
+        r"(ALLOW|MODIFY|CREATE|DELETE)\s+`([^`]+)`",
+        boundary,
+        re.IGNORECASE,
+    ):
+        action = match.group(1).upper()
+        pattern = match.group(2)
+        if action == "ALLOW":
+            scopes.append(f"MODIFY {pattern}")
+            scopes.append(f"CREATE {pattern}")
+        else:
+            scopes.append(f"{action} {pattern}")
     forbidden = [
         match.group(1)
         for match in re.finditer(r"FORBIDDEN\s+`([^`]+)`", boundary, re.IGNORECASE)
@@ -1290,8 +1297,8 @@ def _git_base_commit(
 def _git_changes(root: Path, base: str) -> list[tuple[str, str]]:
     result = _run_git(root, "diff", "--name-status", "-z", base, "--")
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or "git diff 失败")
-    tokens = [token for token in result.stdout.split("\0") if token]
+        raise RuntimeError((result.stderr or "").strip() or "git diff 失败")
+    tokens = [token for token in (result.stdout or "").split("\0") if token]
     changes: list[tuple[str, str]] = []
     index = 0
     while index < len(tokens):
@@ -1318,7 +1325,7 @@ def _git_changes(root: Path, base: str) -> list[tuple[str, str]]:
     if untracked.returncode == 0:
         changes.extend(
             ("A", path.replace("\\", "/"))
-            for path in untracked.stdout.split("\0")
+            for path in (untracked.stdout or "").split("\0")
             if path
         )
     return sorted(set(changes), key=lambda item: (item[1], item[0]))
@@ -1332,7 +1339,17 @@ def _workflow_artifact(path: str, _task_id: str) -> bool:
     )
 
 
-def _planned_writes(report_text: str) -> list[str]:
+_PLANNED_WRITES_INHERIT_RE = re.compile(
+    r"^(?:同批准边界|同\s*Approved Write Boundaries|same as approved(?: write boundaries)?|inherit(?:ed)?)$",
+    re.IGNORECASE,
+)
+
+
+def _planned_writes(
+    report_text: str,
+    *,
+    approved_scopes: list[str] | None = None,
+) -> list[str]:
     """Extract planned write patterns (exact paths, directory prefixes, globs, braces)."""
     start = re.search(
         r"^(?:[-*]\s+)?Planned Writes[:：][ \t]*(.*)$",
@@ -1362,8 +1379,13 @@ def _planned_writes(report_text: str) -> list[str]:
         cleaned = raw.strip()
         if not cleaned or cleaned.casefold() == "none":
             continue
-        # Strip optional MODIFY/CREATE/DELETE verb prefix
-        cleaned = re.sub(r"^(?:MODIFY|CREATE|DELETE)\s+", "", cleaned, flags=re.IGNORECASE).strip()
+        if _PLANNED_WRITES_INHERIT_RE.match(cleaned.strip("` ")):
+            for item in approved_scopes or []:
+                if " " in item:
+                    patterns.extend(_normalize_match_pattern(item.split(" ", 1)[1]))
+            continue
+        # Strip optional ALLOW/MODIFY/CREATE/DELETE verb prefix
+        cleaned = re.sub(r"^(?:ALLOW|MODIFY|CREATE|DELETE)\s+", "", cleaned, flags=re.IGNORECASE).strip()
         # Drop trailing explanatory remarks after semicolon or Chinese semicolon
         cleaned = re.split(r"[;；]", cleaned, maxsplit=1)[0].strip()
         backtick = re.search(r"`([^`]+)`", cleaned)
@@ -1450,7 +1472,10 @@ def audit_git_diff(directory: Path, *, l0: bool) -> DiffAuditResult:
 
     execution_path, _ = _find_latest(directory, EXEC_REPORT_PATTERN)
     report_text = _read(execution_path) if execution_path is not None else ""
-    planned_patterns = _planned_writes(report_text)
+    if l0 and execution_path is None:
+        planned_patterns = [item.split(" ", 1)[1] for item in scopes if " " in item]
+    else:
+        planned_patterns = _planned_writes(report_text, approved_scopes=scopes)
 
     for status, path in business_changes:
         if _path_matches(path, forbidden, basename_patterns=True):
@@ -1853,6 +1878,60 @@ def check_plan(directory: Path, report: Report, mode: str, plan_ver: str | None)
                 f"LOCKED（{len(bp_units)} 个核心单元，共 {total_lines} 行）",
             )
 
+    # 4m. Governance Advisory (non-blocking risk & verification mode calibration)
+    advisories: list[str] = []
+    level_match = TASK_LEVEL_FIELD_RE.search(text)
+    plan_level_num = int(level_match.group(1)) if level_match else 1
+    risk_match = re.search(r"Risk Level[:：][ \t]*R([0-3])\b", text, re.IGNORECASE)
+    plan_risk_num = int(risk_match.group(1)) if risk_match else plan_level_num
+    effective_ver_mode = (
+        _plan_verification_mode(text)
+        or ("AI_WATCHDOG" if plan_level_num >= 2 or plan_risk_num >= 2 else "MACHINE_GATE")
+    )
+    if blueprint_mode == "LOCKED" and effective_ver_mode == "MACHINE_GATE":
+        advisories.append(
+            "启用 LOCKED 蓝图但 Verification Mode 为 MACHINE_GATE；建议高危内核审批时加 --watchdog 或由 CEO 复核保真度"
+        )
+    dep_manifests = {
+        "pyproject.toml",
+        "uv.lock",
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "cargo.toml",
+        "go.mod",
+        "manifest.json",
+    }
+    touched_manifests = sorted(
+        {
+            Path(item.split(" ", 1)[1]).name
+            for item in write_items
+            if " " in item
+            and (
+                Path(item.split(" ", 1)[1]).name.lower() in dep_manifests
+                or item.split(" ", 1)[1].lower().endswith("packages/manifest.json")
+            )
+        }
+    )
+    if (
+        effective_ver_mode == "MACHINE_GATE"
+        and plan_risk_num <= 1
+        and (touched_manifests or len(write_items) >= 15)
+    ):
+        reasons: list[str] = []
+        if touched_manifests:
+            reasons.append(f"触碰依赖清单({', '.join(touched_manifests[:3])})")
+        if len(write_items) >= 15:
+            reasons.append(f"写入边界达 {len(write_items)} 项")
+        advisories.append(
+            f"{'且'.join(reasons)}但 Risk 为 R{plan_risk_num}/MACHINE_GATE；可按需升为 R2 或审批时附加 --watchdog"
+        )
+    if advisories:
+        report.add("4n. Governance Advisory", "WARN", "；".join(advisories))
+    else:
+        report.add("4n. Governance Advisory", "PASS", "风险分级与验证模式匹配")
+
 
 def check_plan_l0(directory: Path, report: Report) -> None:
     plans = _find_all_plans(directory)
@@ -2055,6 +2134,13 @@ def check_execution_report(
 ) -> None:
     path, count = _find_latest(directory, EXEC_REPORT_PATTERN)
     if path is None:
+        if l0:
+            report.add(
+                "6. ExecutionReport-Axx.md",
+                "PASS",
+                "L0 快速通道省略 ExecutionReport（由 verify 实跑门禁与 Git Diff 审计兜底）",
+            )
+            return
         report.add("6. ExecutionReport-Axx.md", "FAIL", "缺少 A01-A03 执行报告")
         return
     text = _read(path)
@@ -2372,8 +2458,8 @@ def list_required(mode: str, l0: bool = False) -> str:
         mode_items = {
             "planner": ["TaskBrief.md（L0 mini 即可）"],
             "worker": ["TaskBrief.md（L0 mini 即可）"],
-            "watchdog": ["TaskBrief.md", "ExecutionReport-A0x.md"],
-            "archive": ["TaskBrief.md", "ExecutionReport-A0x.md", "Acceptance.md"],
+            "watchdog": ["TaskBrief.md（ExecutionReport-A0x.md 可选）"],
+            "archive": ["TaskBrief.md", "Acceptance.md（ExecutionReport-A0x.md 可选）"],
         }
         lines = [
             f"模式 {mode}（{WORKFLOW_VERSION} L0）：Plan/ApprovalRecord/FeedDrop 可省略；"

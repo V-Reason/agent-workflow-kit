@@ -1,0 +1,41 @@
+schema_version = 1
+id = "node-web"
+version = "5.1.0"
+display_name = "Node / Web Frontend"
+description = "TypeScript / React / Vite / Node 前端与全栈项目的编码规范、构建门禁与产物忽略（可与 python 等层叠加）"
+requires = ["generic"]
+conflicts = []
+required_paths = ["AGENTS.md", "AgentContext/Knowledge/BuildAndTest.md"]
+recommended_gates = [
+  "npm run typecheck",
+  "npm run test",
+  "npm run build",
+]
+
+[detection]
+all_paths = []
+any_paths = [
+  "package.json",
+  "frontend/package.json",
+  "web/package.json",
+  "tsconfig.json",
+  "vite.config.*",
+]
+
+[[actions]]
+type = "managed_block"
+source = "blocks/AGENTS.md"
+target = "AGENTS.md"
+block_id = "node-web"
+
+[[actions]]
+type = "managed_block"
+source = "blocks/BUILD_AND_TEST.md"
+target = "AgentContext/Knowledge/BuildAndTest.md"
+block_id = "node-web"
+
+[[actions]]
+type = "managed_block"
+source = "blocks/gitignore.txt"
+target = ".gitignore"
+block_id = "node-web"

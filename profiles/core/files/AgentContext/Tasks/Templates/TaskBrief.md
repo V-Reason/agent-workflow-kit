@@ -6,6 +6,7 @@ Task ID: tsk-NN
 Workflow Version: v5.0
 Project Profile: <从 AgentContext/Workflow/WorkflowLock.toml 复制 layer_versions>
 Profile Hash: <从 AgentContext/Workflow/WorkflowLock.toml 复制 sha256:...>
+Branch: <当前分支，如 main>
 Base Commit: <commit 或可恢复副本时间>
 Task Level: L1 / Risk Level: R1
 Created At: <YYYY-MM-DDTHH:MM:SS+08:00>

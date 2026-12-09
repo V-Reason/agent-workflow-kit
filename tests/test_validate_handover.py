@@ -329,6 +329,57 @@ class ValidateHandoverV5Tests(unittest.TestCase):
         self.assertIn("--role worker", bad_mode.stderr)
         self.assertIn("task validate", bad_mode.stderr)
 
+    def test_governance_advisory_and_planned_writes_inherit_shorthand(self) -> None:
+        import shutil
+
+        if shutil.which("git") is None:
+            self.skipTest("git not available")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=self.root, check=True)
+        (self.root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+        (self.root / "src" / "app").mkdir(parents=True)
+        (self.root / "src" / "app" / "one.py").write_text("a = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=self.root, check=True)
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+
+        plan_with_manifest = _plan(
+            status="DRAFT",
+            base_commit=base,
+            write_boundaries=["MODIFY `pyproject.toml`", "MODIFY `src/app/**`"],
+            forbidden=["`AGENTS.md`"],
+        )
+        (self.task_dir / "TaskBrief.md").write_text(_brief(base_commit=base), encoding="utf-8")
+        (self.task_dir / "Plan-v01.md").write_text(plan_with_manifest, encoding="utf-8")
+        r_plan = vh.validate(self.task_dir, "planner")
+        self.assertTrue(r_plan.ok, r_plan.render())
+        advisory = next(c for c in r_plan.checks if c.item == "4n. Governance Advisory")
+        self.assertEqual(advisory.status, "WARN", advisory.detail)
+        self.assertIn("pyproject.toml", advisory.detail)
+
+        # Worker uses `- 同批准边界` shorthand in Planned Writes -> zero unplanned warnings
+        (self.task_dir / "Plan-v01.md").write_text(
+            plan_with_manifest.replace("Status: DRAFT", "Status: APPROVED"), encoding="utf-8"
+        )
+        (self.task_dir / "ApprovalRecord.md").write_text(
+            _approval(
+                base_commit=base,
+                writes=["MODIFY pyproject.toml", "MODIFY src/app/**"],
+                forbidden=["AGENTS.md"],
+            ),
+            encoding="utf-8",
+        )
+        (self.root / "src" / "app" / "one.py").write_text("a = 2\n", encoding="utf-8")
+        (self.task_dir / "ExecutionReport-A01.md").write_text(
+            _exec_report(planned_writes=["同批准边界"]),
+            encoding="utf-8",
+        )
+        r_wd = vh.validate(self.task_dir, "watchdog")
+        self.assertTrue(r_wd.ok, r_wd.render())
+        diff_check = next(c for c in r_wd.checks if c.item == "8. Git Diff Scope")
+        self.assertEqual(diff_check.status, "PASS", diff_check.detail)
+
 
 if __name__ == "__main__":
     unittest.main()

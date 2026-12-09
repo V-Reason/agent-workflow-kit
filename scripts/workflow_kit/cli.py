@@ -313,7 +313,7 @@ def _detect_default_attach_layers(
 ) -> list[str]:
     registry = discover_profiles(_kit_root(), extra_roots)
     layers = ["core", "generic"]
-    for profile_id in ("python", "unity2d"):
+    for profile_id in ("python", "node-web", "unity2d"):
         profile = registry.profiles.get(profile_id)
         if profile is not None and profile.detects(project):
             layers.append(profile_id)
@@ -516,6 +516,7 @@ def _run_checked(command: list[str], cwd: Path) -> None:
         cwd=cwd,
         text=True,
         encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
     )
@@ -560,6 +561,7 @@ def _delegate_to_kit(kit_root: Path, command_args: list[str]) -> int:
         [sys.executable, str(target_script), *command_args],
         text=True,
         encoding="utf-8",
+        errors="replace",
         capture_output=True,
         env=env,
         check=False,

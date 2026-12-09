@@ -221,6 +221,98 @@ def remove_board_ticket(project_root: Path, task_id: str) -> bool:
     return True
 
 
+def _format_rate(numerator: int, denominator: int) -> str:
+    if denominator <= 0:
+        return "N/A"
+    pct = round((numerator / denominator) * 100)
+    return f"{numerator}/{denominator} ({pct}%)"
+
+
+def _parse_table_data_rows(section_body: str) -> list[list[str]]:
+    rows: list[list[str]] = []
+    seen_header = False
+    for line in section_body.splitlines():
+        stripped = line.strip()
+        if not (stripped.startswith("|") and stripped.endswith("|")):
+            continue
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if all(re.fullmatch(r":?-{3,}:?", c.replace(" ", "")) for c in cells):
+            seen_header = True
+            continue
+        if not seen_header:
+            continue
+        rows.append(cells)
+    return rows
+
+
+def _refresh_periodic_summary(text: str) -> str:
+    """Deterministically recompute monthly YYYY-MM rollups in Periodic Summary from Task Run Log."""
+    log_parts = _split_section(text, "Task Run Log")
+    summary_parts = _split_section(text, "Periodic Summary")
+    if log_parts is None or summary_parts is None:
+        return text
+
+    log_rows = _parse_table_data_rows(log_parts[1])
+    existing_notes: dict[str, tuple[str, str]] = {}
+    for row in _parse_table_data_rows(summary_parts[1]):
+        if len(row) >= 8:
+            existing_notes[row[0]] = (row[6], row[7])
+
+    grouped: dict[str, list[list[str]]] = {}
+    for row in log_rows:
+        if len(row) < 10:
+            continue
+        date_cell = row[0]
+        period = date_cell[:7] if re.match(r"^\d{4}-\d{2}", date_cell) else "all"
+        grouped.setdefault(period, []).append(row)
+
+    summary_lines = [
+        "",
+        "| 周期 | 任务数 | 越权修改 | 一次批准率 | Worker 首过率 | 最终成功率 | CEO 干预分钟 | 备注 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for period in sorted(grouped):
+        rows = grouped[period]
+        total = len(rows)
+        violations_sum = 0
+        approve_yes = 0
+        approve_denom = 0
+        worker_yes = 0
+        worker_denom = 0
+        accepted = 0
+        for row in rows:
+            try:
+                violations_sum += int(re.search(r"\d+", row[7]).group(0))  # type: ignore[union-attr]
+            except (AttributeError, ValueError):
+                pass
+            if row[4].upper() in {"YES", "NO"}:
+                approve_denom += 1
+                if row[4].upper() == "YES":
+                    approve_yes += 1
+            if row[6].upper() in {"YES", "NO"}:
+                worker_denom += 1
+                if row[6].upper() == "YES":
+                    worker_yes += 1
+            if row[9].upper() in {"ACCEPT", "ACCEPT WITH FOLLOW-UP"}:
+                accepted += 1
+        ceo_min, note = existing_notes.get(period, ("-", "-"))
+        cells = [
+            period,
+            str(total),
+            str(violations_sum),
+            _format_rate(approve_yes, approve_denom),
+            _format_rate(worker_yes, worker_denom),
+            _format_rate(accepted, total),
+            ceo_min,
+            note,
+        ]
+        summary_lines.append("| " + " | ".join(_sanitize_cell(c) for c in cells) + " |")
+
+    before, _, after = summary_parts
+    rebuilt_body = "\n".join(summary_lines) + "\n\n"
+    return (before + rebuilt_body + after).rstrip() + "\n"
+
+
 def remove_metrics_row(project_root: Path, task_id: str) -> bool:
     """Remove any Task Run Log rows for task_id in Workflow/Metrics.md."""
     metrics_path = project_root / METRICS_RELPATH
@@ -232,7 +324,7 @@ def remove_metrics_row(project_root: Path, task_id: str) -> bool:
         return False
     before, body, after = parts
     updated_body = _delete_table_rows(body, key_col_index=1, key_value=task_id)
-    updated = (before + updated_body + after).rstrip() + "\n"
+    updated = _refresh_periodic_summary((before + updated_body + after).rstrip() + "\n")
     if updated == text:
         return False
     metrics_path.write_text(updated, encoding="utf-8")
@@ -279,6 +371,6 @@ def append_metrics_row(
             decision,
         ],
     )
-    updated = (before + updated_body + after).rstrip() + "\n"
+    updated = _refresh_periodic_summary((before + updated_body + after).rstrip() + "\n")
     metrics_path.write_text(updated, encoding="utf-8")
     return True

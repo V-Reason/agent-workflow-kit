@@ -39,13 +39,16 @@ from .merge import (
 
 WORKFLOW_CONTEXT_DIR = "AgentContext"
 LEGACY_V4_STAGE_DIR = "AgentContext/Workflow/LegacyV4"
-V4_FLAT_DOCS: tuple[str, ...] = (
+V4_DIRECT_KNOWLEDGE_DOCS: tuple[str, ...] = (
     "AgentContext/Architecture.md",
     "AgentContext/ModuleMap.md",
-    "AgentContext/BuildAndTest.md",
     "AgentContext/Dependencies.md",
     "AgentContext/DecisionLog.md",
     "AgentContext/KnownIssues.md",
+)
+V4_FLAT_DOCS: tuple[str, ...] = (
+    *V4_DIRECT_KNOWLEDGE_DOCS,
+    "AgentContext/BuildAndTest.md",
     "AgentContext/Metrics.md",
     "AgentContext/ProjectOverview.md",
     "AgentContext/CodingStandards.md",
@@ -601,6 +604,11 @@ def _plan_v4_flat_migration(
         deletions.add(rel)
         if current_sha in known_shas:
             continue
+        if rel in V4_DIRECT_KNOWLEDGE_DOCS:
+            direct_dest = f"AgentContext/Knowledge/{candidate.name}"
+            if not (root / direct_dest).is_file():
+                staged_moves[direct_dest] = raw
+                continue
         dest_rel = f"{LEGACY_V4_STAGE_DIR}/{candidate.name}"
         staged_moves[dest_rel] = raw
 

@@ -18,16 +18,57 @@ from .lockfile import (
 )
 from .merge import extract_managed_block, has_git_lfs, sha256_bytes, target_path
 
-_EXPECTED_SKILLS = {
-    "game-systems-designer",
+_CORE_SKILLS = {
     "planner-orchestrator",
     "secretary-router",
     "software-architect",
-    "unity2d-architect",
     "watchdog-inspector",
     "worker-engine",
 }
+_UNITY_SKILLS = {
+    "game-systems-designer",
+    "unity2d-architect",
+}
+_EXPECTED_SKILLS = _CORE_SKILLS | _UNITY_SKILLS
 _OBSOLETE_SKILLS = {"task-brief-writer"}
+
+
+def _expected_skills_for_layers(layers: tuple[str, ...]) -> set[str]:
+    expected = set(_CORE_SKILLS)
+    if "unity2d" in layers:
+        expected |= _UNITY_SKILLS
+    return expected
+
+
+_KNOWLEDGE_PLACEHOLDER_MARKERS: dict[str, tuple[str, ...]] = {
+    "AgentContext/Knowledge/Architecture.md": ("<待填写>", "<用可观察行为描述核心定位。>"),
+    "AgentContext/Knowledge/ModuleMap.md": ("`<path>`", "`<module>`", "`<responsibility>`"),
+}
+
+
+def _find_knowledge_placeholders(project_root: Path) -> list[str]:
+    unfilled: list[str] = []
+    for rel, markers in _KNOWLEDGE_PLACEHOLDER_MARKERS.items():
+        path = project_root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if any(marker in text for marker in markers):
+            unfilled.append(rel)
+    return unfilled
+
+
+def _has_completed_or_multiple_tasks(project_root: Path) -> bool:
+    tasks_dir = project_root / "AgentContext" / "Tasks"
+    if not tasks_dir.is_dir():
+        return False
+    task_dirs = [
+        child for child in tasks_dir.iterdir()
+        if child.is_dir() and child.name != "Templates"
+    ]
+    if len(task_dirs) >= 2:
+        return True
+    return any((d / "Acceptance.md").is_file() for d in task_dirs)
 
 
 def _managed_record_state(project_root: Path, record: ManagedFileRecord) -> str:
@@ -173,9 +214,10 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
 
     skill_root = project_root / ".agents" / "skills"
     skills = {path.name for path in skill_root.iterdir()} if skill_root.is_dir() else set()
-    missing_skills = sorted(_EXPECTED_SKILLS - skills)
+    expected_skills = _expected_skills_for_layers(lock.layers)
+    missing_skills = sorted(expected_skills - skills)
     obsolete_present = sorted(skills & _OBSOLETE_SKILLS)
-    extra_skills = sorted(skills - _EXPECTED_SKILLS - _OBSOLETE_SKILLS)
+    extra_skills = sorted(skills - expected_skills - _OBSOLETE_SKILLS)
     if missing_skills:
         errors.append(
             f".agents/skills 缺少 {WORKFLOW_VERSION} 技能：{missing_skills}"
@@ -185,7 +227,7 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
             f".agents/skills 存在已废弃技能（建议运行 reinstall 清理）：{obsolete_present}"
         )
     if extra_skills:
-        warnings.append(f".agents/skills 含团队扩展技能：{extra_skills}")
+        warnings.append(f".agents/skills 含额外/跨层技能：{extra_skills}")
 
     if "unity2d" in lock.layers:
         for relative in (
@@ -209,6 +251,7 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
                         ["git", "-C", str(project_root), "config", "--get", "filter.lfs.smudge"],
                         text=True,
                         encoding="utf-8",
+                        errors="replace",
                         capture_output=True,
                         check=False,
                     )
@@ -226,6 +269,40 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
                     "pyproject.toml 未显式排除 AgentContext；请人工确认 Ruff/mypy/pytest 隔离"
                 )
 
+    if "node-web" in lock.layers:
+        pkg_candidates = (
+            project_root / "package.json",
+            project_root / "frontend" / "package.json",
+            project_root / "web" / "package.json",
+        )
+        if not any(candidate.is_file() for candidate in pkg_candidates):
+            warnings.append(
+                "已启用 node-web 层但未检测到 package.json（根目录 / frontend/ / web/）"
+            )
+
+    legacy_v4_dir = project_root / "AgentContext" / "Workflow" / "LegacyV4"
+    legacy_v4_files = (
+        sorted(
+            p.relative_to(project_root).as_posix()
+            for p in legacy_v4_dir.rglob("*")
+            if p.is_file()
+        )
+        if legacy_v4_dir.is_dir()
+        else []
+    )
+    if legacy_v4_files:
+        warnings.append(
+            f"AgentContext/Workflow/LegacyV4/ 仍有 {len(legacy_v4_files)} 个旧版待合并文档（建议合并至 Knowledge/ 后清理）"
+        )
+
+    knowledge_placeholders = _find_knowledge_placeholders(project_root)
+    if knowledge_placeholders and _has_completed_or_multiple_tasks(project_root):
+        warnings.append(
+            "静态知识库仍含空白模板占位符（"
+            + ", ".join(knowledge_placeholders)
+            + "）；建议唤醒 Secretary 初始化回填，避免每次 Planner 重复扫描全仓"
+        )
+
     return {
         "status": "fail" if errors else ("warn" if warnings else "ok"),
         "project": str(project_root),
@@ -233,4 +310,5 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
         "kit_version": lock.kit_version,
         "errors": errors,
         "warnings": warnings,
+        "knowledge_placeholders": knowledge_placeholders,
     }

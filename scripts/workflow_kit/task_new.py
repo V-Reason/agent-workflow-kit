@@ -80,19 +80,21 @@ def _detect_base_commit(project_root: Path, created_at: str) -> tuple[str, str]:
         ["git", "-C", str(project_root), "rev-parse", "HEAD"],
         text=True,
         encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
         env=env,
     )
     branch_proc = subprocess.run(
-        ["git", "-C", str(project_root), "rev-parse", "--abbrev-ref", "HEAD"],
+        ["git", "-c", "core.quotepath=false", "-C", str(project_root), "rev-parse", "--abbrev-ref", "HEAD"],
         text=True,
         encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
         env=env,
     )
-    branch = branch_proc.stdout.strip() if branch_proc.returncode == 0 and branch_proc.stdout.strip() else "main"
+    branch = branch_proc.stdout.strip() if branch_proc.returncode == 0 and (branch_proc.stdout or "").strip() else "main"
     commit = head.stdout.strip()
     if head.returncode == 0 and commit:
         return branch, commit
@@ -114,6 +116,7 @@ def _build_standard_brief(
     risk_level: str,
     project_profile: str,
     profile_hash: str,
+    branch: str,
     base_commit: str,
     created_at: str,
     title: str | None,
@@ -128,11 +131,21 @@ def _build_standard_brief(
         text = _replace_field_line(
             text, "Task Level", f"{task_level} / Risk Level: {risk_level}"
         )
+    if re.search(r"^Branch[:：]", text, re.MULTILINE):
+        text = _replace_field_line(text, "Branch", branch)
+    else:
+        text = re.sub(
+            r"^(Profile Hash[:：].*)$",
+            rf"\1\nBranch: {branch}",
+            text,
+            count=1,
+            flags=re.MULTILINE,
+        )
     if re.search(r"^Base Commit[:：]", text, re.MULTILINE):
         text = _replace_field_line(text, "Base Commit", base_commit)
     else:
         text = re.sub(
-            r"^(Profile Hash[:：].*)$",
+            r"^(Branch[:：].*)$",
             rf"\1\nBase Commit: {base_commit}",
             text,
             count=1,
@@ -161,25 +174,74 @@ def _build_standard_brief(
     return text
 
 
+def _format_l0_scope_entry(raw: str) -> str:
+    cleaned = raw.strip().strip("`")
+    match = re.match(r"^(ALLOW|MODIFY|CREATE|DELETE)\s+(.+)$", cleaned, re.IGNORECASE)
+    if match:
+        action = match.group(1).upper()
+        pattern = match.group(2).strip().strip("`")
+        return f"{action} `{pattern}`"
+    return f"ALLOW `{cleaned}`"
+
+
 def _build_l0_brief(
     *,
     task_id: str,
     project_profile: str,
     profile_hash: str,
+    branch: str,
     base_commit: str,
     created_at: str,
     title: str | None,
+    gate: str | None = None,
+    scopes: list[str] | None = None,
+    forbidden: list[str] | None = None,
 ) -> str:
-    title_suffix = f" — {title.strip()}" if title and title.strip() else ""
-    objective = title.strip() if title and title.strip() else "`<命令>`"
+    clean_title = title.strip() if title and title.strip() else ""
+    title_suffix = f" — {clean_title}" if clean_title else ""
+    clean_gate = gate.strip() if gate and gate.strip() else ""
+    if clean_gate:
+        if re.match(r"^MANUAL\s*[:：]", clean_gate, re.IGNORECASE):
+            acceptance_line = f"CEO_MANUAL_ACCEPTANCE / CEO / {clean_gate}"
+        else:
+            unquoted = clean_gate.strip("`")
+            acceptance_line = f"WORKER_AUTOMATABLE / WORKER / `{unquoted}`"
+    elif clean_title:
+        acceptance_line = f"CEO_MANUAL_ACCEPTANCE / CEO / MANUAL: {clean_title}"
+    else:
+        acceptance_line = (
+            "CEO_MANUAL_ACCEPTANCE / CEO / MANUAL: <验收标准或改写为 WORKER_AUTOMATABLE / WORKER / `命令`>"
+        )
+
+    scope_items = [
+        _format_l0_scope_entry(item)
+        for item in (scopes or [])
+        if item and item.strip()
+    ]
+    if not scope_items:
+        scope_items = ["ALLOW `<path>`"]
+
+    forbid_items = [
+        f"FORBIDDEN `{item.strip().strip('`')}`"
+        for item in (forbidden or [])
+        if item and item.strip()
+    ]
+    if not forbid_items:
+        forbid_items = [
+            "FORBIDDEN `AGENTS.md`",
+            "FORBIDDEN `scripts/**`",
+            "FORBIDDEN `.agents/**`",
+        ]
+
+    boundary_parts = [*scope_items, *forbid_items, "Computer-Use Authorization: NONE"]
     return (
         f"# TASK BRIEF (L0) — {task_id}{title_suffix}\n\n"
-        f"Task ID: {task_id} / Task Level: L0 / Workflow Version: {WORKFLOW_VERSION} / Base Commit: {base_commit}\n"
+        f"Task ID: {task_id} / Task Level: L0 / Workflow Version: {WORKFLOW_VERSION} / Branch: {branch} / Base Commit: {base_commit}\n"
         f"Project Profile: {project_profile}\n"
         f"Profile Hash: {profile_hash}\n"
         f"Created At: {created_at}\n"
-        f"目标与验收: WORKER_AUTOMATABLE / WORKER / {objective}\n"
-        "文件边界: MODIFY `<path>`; FORBIDDEN `<path>`; Computer-Use Authorization: NONE\n"
+        f"目标与验收: {acceptance_line}\n"
+        f"文件边界: {'; '.join(boundary_parts)}\n"
     )
 
 
@@ -191,6 +253,9 @@ def create_task(
     l2: bool = False,
     level: str | None = None,
     risk: str | None = None,
+    gate: str | None = None,
+    scopes: list[str] | None = None,
+    forbidden: list[str] | None = None,
 ) -> dict[str, object]:
     """Allocate the next tsk-NN directory, write prefilled TaskBrief.md, and register in ProjectBoard.md."""
     resolved_level, resolved_risk = _resolve_level_and_risk(
@@ -235,9 +300,13 @@ def create_task(
             task_id=task_id,
             project_profile=project_profile,
             profile_hash=profile_hash,
+            branch=branch,
             base_commit=base_commit,
             created_at=created_at,
             title=title,
+            gate=gate,
+            scopes=scopes,
+            forbidden=forbidden,
         )
     else:
         brief_text = _build_standard_brief(
@@ -247,6 +316,7 @@ def create_task(
             risk_level=resolved_risk,
             project_profile=project_profile,
             profile_hash=profile_hash,
+            branch=branch,
             base_commit=base_commit,
             created_at=created_at,
             title=title,
@@ -256,14 +326,21 @@ def create_task(
     brief_path.write_text(brief_text, encoding="utf-8")
 
     # Auto-register in ProjectBoard.md (0-token mechanical ledger)
+    l0_modules = "-"
+    if is_l0 and scopes:
+        clean_scopes = [s.strip().strip("`") for s in scopes if s and s.strip()]
+        if clean_scopes:
+            preview = ", ".join(clean_scopes[:3])
+            l0_modules = preview + (" ..." if len(clean_scopes) > 3 else "")
+
     upsert_board_ticket(
         root,
         task_id=task_id,
         level=resolved_level,
         status="EXECUTING" if is_l0 else "PLANNING",
-        branch=branch if is_l0 else f"ai/{task_id}",
+        branch=branch,
         plan_version="L0-mini" if is_l0 else "-",
-        modules="-",
+        modules=l0_modules,
         summary=(title.strip() if title and title.strip() else "待补充简报"),
     )
 
@@ -275,6 +352,7 @@ def create_task(
         "risk": resolved_risk,
         "l0": is_l0,
         "l2": resolved_level == "L2",
+        "branch": branch,
         "task_dir": str(task_dir),
         "relative_task_dir": rel_task_dir,
         "brief_path": str(brief_path),
@@ -282,6 +360,7 @@ def create_task(
         "project_profile": project_profile,
         "profile_hash": profile_hash,
         "created_at": created_at,
+        "l0_scope_ready": bool(is_l0 and scopes),
     }
 
 
@@ -304,6 +383,20 @@ def add_new_task_arguments(parser: argparse.ArgumentParser) -> argparse.Argument
         "--risk",
         help="初始风险级别 R0|R1|R2|R3（默认与任务级别对齐）",
     )
+    parser.add_argument(
+        "--gate",
+        help="L0 单行验证门禁命令（或 MANUAL: ...；未传时 L0 默认按标题生成 MANUAL 验收项）",
+    )
+    parser.add_argument(
+        "--scope",
+        action="append",
+        help="L0 允许写入路径或 glob（可重复传入，默认生成 ALLOW 边界，允许修改与新建）",
+    )
+    parser.add_argument(
+        "--forbidden",
+        action="append",
+        help="L0 禁止触碰路径或 glob（可重复传入；未传时使用 AGENTS.md/scripts/**/.agents/** 安全基线）",
+    )
     parser.add_argument("--l0", action="store_true", help="创建 L0 mini 任务简报（兼容旧别名）")
     parser.add_argument("--l2", action="store_true", help="创建 L2 复杂任务简报（兼容旧别名）")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
@@ -319,6 +412,9 @@ def run_new_task_args(args: argparse.Namespace) -> int:
         l2=bool(getattr(args, "l2", False)),
         level=getattr(args, "level", None),
         risk=getattr(args, "risk", None),
+        gate=getattr(args, "gate", None),
+        scopes=getattr(args, "scope", None),
+        forbidden=getattr(args, "forbidden", None),
     )
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -327,15 +423,25 @@ def run_new_task_args(args: argparse.Namespace) -> int:
     lvl = result["level"]
     rsk = result["risk"]
     print(
-        f"已创建 {lvl}/{rsk} 任务：{result['task_id']} -> {rel}/TaskBrief.md（已自动登记 ProjectBoard.md）"
+        f"已创建 {lvl}/{rsk} 任务：{result['task_id']} -> {rel}/TaskBrief.md"
+        f"（Branch: {result['branch']}，已自动登记 ProjectBoard.md）"
     )
     tid = result["task_id"]
     if result["l0"]:
-        print(f"下一步：补充文件边界后派 Worker 施工，完成后运行 task verify {tid} -l L0")
+        if result["l0_scope_ready"]:
+            print(
+                f"下一步（L0 免写 ExecutionReport）：直接施工 -> "
+                f"task verify {tid} -l L0 -> task accept {tid} -l L0 -d ACCEPT"
+            )
+        else:
+            print(
+                f"下一步（L0）：替换 TaskBrief.md 中 ALLOW `<path>` 为真实路径（或重跑加 --scope）-> "
+                f"直接施工 -> task verify {tid} -l L0 -> task accept {tid} -l L0 -d ACCEPT"
+            )
     elif result["l2"]:
-        print(f"下一步：填写 TaskBrief.md 后交独立 Planner 出 L2 Plan-v01.md（默认 Verification Mode: AI_WATCHDOG）")
+        print("下一步：填写 TaskBrief.md 后交独立 Planner 出 L2 Plan-v01.md（默认 Verification Mode: AI_WATCHDOG）")
     else:
-        print(f"下一步：填写 TaskBrief.md 后直接交 Planner 出 Plan-v01.md（无需运行 task stage）")
+        print("下一步：填写 TaskBrief.md 后直接交 Planner 出 Plan-v01.md（无需运行 task stage）")
     return 0
 
 

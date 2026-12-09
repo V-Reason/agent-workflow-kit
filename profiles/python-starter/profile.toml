@@ -1,6 +1,6 @@
 schema_version = 1
 id = "python-starter"
-version = "5.0.0"
+version = "5.1.0"
 display_name = "Python Starter"
 description = "可选的 Python 四层架构 starter；只用于新项目"
 requires = ["python"]

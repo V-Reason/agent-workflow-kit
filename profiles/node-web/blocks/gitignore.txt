@@ -1,0 +1,9 @@
+# Node / Web 前端依赖与构建产物
+node_modules/
+.vite/
+.next/
+.nuxt/
+.turbo/
+*.tsbuildinfo
+.env.local
+.env.*.local

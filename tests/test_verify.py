@@ -278,6 +278,25 @@ class VerifyGateTests(unittest.TestCase):
         blocked_acc = _run_cli("accept", str(task_dir), "--decision", "ACCEPT", "--yes", "--json")
         self.assertEqual(blocked_acc.returncode, 1)
 
+    def test_verify_strips_ansi_smart_summary_and_preserves_backticks(self) -> None:
+        from workflow_kit.verify import _format_cmd_cell, _summarize_output
+
+        # ANSI escape codes from Vitest/Vite must be stripped and real summary line picked
+        vitest_out = (
+            "\x1b[32m Test Files  3 passed (3)\x1b[39m\n"
+            "\x1b[32m      Tests  20 passed (20)\x1b[39m\n"
+            "\x1b[2m   Duration  3.69s (transform 255ms)\x1b[22m\n"
+        )
+        summary = _summarize_output(vitest_out, "", 0)
+        self.assertNotIn("\x1b", summary)
+        self.assertIn("Tests 20 passed (20)", summary)
+
+        # Very long command must keep closing backtick intact after truncation
+        long_cmd = "uv run python -c \"" + ("x = 1; " * 40) + "print('ok')\""
+        cell = _format_cmd_cell(long_cmd, 120)
+        self.assertTrue(cell.startswith("`") and cell.endswith("`"), cell)
+        self.assertIn("...", cell)
+
 
 if __name__ == "__main__":
     unittest.main()
