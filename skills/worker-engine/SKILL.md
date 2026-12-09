@@ -44,18 +44,18 @@ description: v5.0 隔离施工员 Worker（Agent 模式，施工期独载）。�
 3. **## 3. Deviations & Remaining Issues**：无则写 `none`。
 4. **## 4. Rollback**：基于 `Base Commit` 的最小回滚命令。
 
-## 五、交接门禁
+## 五、交接门禁（禁跨角色子 Agent）
 
 完成后运行结构自检（可选）并移交零 Token 机器门禁：
 ```bash
 python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-NN --for watchdog
 python scripts/workflow-cli.py verify AgentContext/Tasks/tsk-NN
 ```
-（注：Worker 不得调用 `accept`，最终验收与看板/指标记账归 CEO。）
+- **严禁跨角色派生子 Agent**：不得调用 `subagent` / `invoke_subagent` / `swarm` 等工具启动 Watchdog 自证验收、启动 Planner 修改范围或启动 Secretary；执行完毕并跑完 `verify` 后**立即停下**，由 CEO 查看结果或另开独立 Watchdog 会话。（Worker 严禁调用 `approve` / `accept`。）
 
 ## 六、DoD
 
 - [ ] 严守最小读取白名单，未扫描禁读区。
 - [ ] 越权修改 = 0，既有断言零弱化，无未运行伪造 PASS。
 - [ ] `ExecutionReport-Axx.md` 严格 4 章、按 `AC-ID` 去重引用、`Planned Writes` 与实际改动对齐。
-- [ ] 未调用 `approve` / `accept`，未私自 commit/push。
+- [ ] 未调用 `approve` / `accept`，未私自 commit/push，未派生子 Agent 扮演 Watchdog/Planner/Secretary。

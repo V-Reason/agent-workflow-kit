@@ -36,4 +36,4 @@
 - **L1（默认 `MACHINE_GATE`）**：`new-task` → `Planner` → `CEO approve` → `Worker (A01–A03)` → `CLI verify` → `CEO accept`（→ 静态知识变更时按需 Secretary）。
 - **L2 / R2+（默认 `AI_WATCHDOG`）**：在 `CLI verify` 与 `CEO accept` 之间增加独立 Watchdog 1–2 回合只读语义审计（蓝图保真度、测试诚信度、运行时/生命周期/并发/反序列化风险）。
 - **L0 快速通道**：`new-task --l0` → `Worker` → `CLI verify --l0` → `CEO accept --l0`。
-- **硬底线**：越权修改 = 0；无证据声称通过 = 0；Git 默认只读；`approve`/`accept` 归 CEO 专属；Protected Changes 必须升版重审。
+- **硬底线**：越权修改 = 0；无证据声称通过 = 0；Git 默认只读；`approve`/`accept` 归 CEO 专属；Protected Changes 必须升版重审；**四角色必须由 CEO 在独立顶层会话中按需开启，严禁任何角色私自派生子 Agent 扮演或接力其他角色（防止绕过 CEO 与 Planner/Watchdog 的直接交互与模型隔离）**。

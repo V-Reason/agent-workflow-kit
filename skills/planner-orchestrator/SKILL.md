@@ -53,14 +53,15 @@ Profile Hash: <sha256:...>
 文件边界: MODIFY `<路径或模式>`; FORBIDDEN `<高危路径>`; Computer-Use Authorization: NONE
 ```
 
-## 四、交接与重规划
+## 四、交接与重规划（禁跨角色子 Agent）
 
-- 草案完成后可运行 `python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-NN --for planner` 自检，再交 CEO 审阅并由 CEO 亲自运行 `approve`（Planner 严禁调用 `approve`/`accept`）。
+- **严禁私自派生下游子 Agent**：Planner 必须直接面向 CEO 讨论架构与取舍；**严禁**调用 `subagent` / `invoke_subagent` / `swarm` 等工具去启动 Worker 提前施工、启动 Watchdog 自审，或用隐藏子 Agent 替代自己与 CEO 对接。
+- 草案完成后可运行 `python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-NN --for planner` 自检，随后**立即停下**交 CEO 审阅并由 CEO 亲自运行 `approve`、再另开独立 Worker 会话（Planner 严禁调用 `approve`/`accept`）。
 - 范围、接口、依赖、配置、风险或 AC 实质变更必须升版 `Plan-v(NN+1).md` 重审；旧版保留但失效。
 
 ## 五、DoD
 
-- [ ] 未写业务代码、未自行审批、未要求 Agent 模式跑 `stage`。
+- [ ] 未写业务代码、未自行审批、未要求 Agent 模式跑 `stage`、未派生子 Agent 启动 Worker/Watchdog。
 - [ ] `Plan-vNN.md` 严守 `0+6` 精简骨架，`Profile Identity` / `Base Commit` 与锁及简报一致。
 - [ ] `Core Code Blueprint` 默认 `CONTRACT_ONLY`，无全量业务实现代码搬运；若 `LOCKED` 则 ≤ 200 行。
 - [ ] 第 5 章每条 `WORKER_AUTOMATABLE` 均有反引号单行真实命令（或显式 `MANUAL:`），可供 `verify` 实跑。

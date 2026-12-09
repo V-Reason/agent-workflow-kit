@@ -10,6 +10,7 @@
 4. **机器证据唯一**：仅真实命令、退出码、测试输出与 `git diff` 构成证据；未运行不得声称 PASS；禁止删减/弱化既有断言。
 5. **宁停勿猜**：遇到边界外/Forbidden 改动、工作区脏冲突、Protected Changes（依赖/配置/公共接口/序列化/资产）、凭据或不可逆风险，立即停在只读态请示 CEO。
 6. **Git 默认只读**：`commit / merge / push / tag / reset` 必须获 CEO 明确授权；禁止默认联网上传或私自操作 GUI/Computer-Use（除非 `AUTHORIZED: TARGET=...; ACTIONS=...; SCOPE=...` 三段齐全）。
+7. **独立会话铁律（禁止跨角色派子 Agent）**：Secretary、Planner、Worker、Watchdog 必须由 CEO 分别在**独立顶层会话**中亲自唤醒。**严禁**任何角色调用子 Agent（`subagent` / `invoke_subagent` / `swarm` 等）去扮演、启动或接力下游/其他角色（例如禁 Secretary 开子 Agent 当 Planner、禁 Planner 派 Worker、禁 Worker 派 Watchdog）；完成本角色交付后必须**立即停下**并将控制权交还 CEO。
 
 ## 2. 四域物理目录（唯一运行时布局）
 
@@ -49,6 +50,7 @@ new-task --l0 -> Worker -> CLI verify --l0 -> CEO accept --l0
 
 - 尝试上限 `A01–A03`，升级 Planner 不计额度；范围/接口/依赖/AC 实质变化必须升版 `vNN+1` 重审。
 - `approve --watchdog / --no-watchdog` 可按需覆盖验证模式；静态知识无变更则 `accept` 后直接完结，不唤醒 Secretary。
+- 角色间交接**仅通过磁盘凭证与 CEO 切换新会话完成**，严禁当前会话通过子 Agent 私自串行接力。
 
 ## 5. 核心 CLI 速查（详参 `--help`）
 

@@ -82,6 +82,16 @@ class SkillLayoutTests(unittest.TestCase):
         self.assertIn("最小读取白名单", watchdog_text)
         self.assertIn("免重跑", watchdog_text)
 
+    def test_core_roles_forbid_cross_role_subagents(self) -> None:
+        for name in (
+            "secretary-router",
+            "planner-orchestrator",
+            "worker-engine",
+            "watchdog-inspector",
+        ):
+            text = (_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("子 Agent", text, name)
+
     def test_old_role_terms_are_absent_from_skills(self) -> None:
         combined = "\n".join(
             path.read_text(encoding="utf-8")
@@ -100,6 +110,7 @@ class AgentsConstitutionTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             line_count = len(text.splitlines())
             self.assertLessEqual(line_count, 100, f"{path} has {line_count} lines (>100)")
+            self.assertIn("子 Agent", text, f"{path} must forbid cross-role subagents")
             lowered = text.lower()
             for vendor in ("deepseek", "gemini 4", "hydrogen", "carbon"):
                 self.assertNotIn(vendor, lowered, f"Vendor token {vendor!r} found in {path}")

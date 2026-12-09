@@ -45,6 +45,8 @@ scripts/workflow-cli.py                    # 统一 CLI（含 scripts/workflow_k
 
 ## 3. 标准任务全流程（L1 / L2 / L0）
 
+> **独立会话原则**：Secretary、Planner、Worker、Watchdog 均由 CEO 在**独立顶层会话**中开启（不通过子 Agent 自动接力）；每个角色完成本阶段产出后即停下交还控制权，确保 CEO 始终能直接与 Planner 讨论架构并把控批准/签收节点。
+
 ### 3.1 L1 标准闭环（默认 `MACHINE_GATE`，仅 Planner + Worker 2 次 AI 会话）
 
 ```bash

@@ -30,7 +30,8 @@ description: v5.0 按需项目秘书（Agent 模式）。仅在模糊需求澄�
   - 严禁修改业务代码、测试、项目配置或 Unity 资产；
   - 严禁替 Planner 做技术选型，严禁调用 `approve` / `accept`；
   - 严禁在 `Knowledge/` 任何文档中写入任务或阶段开发进度（动态进度仅归 `ProjectBoard.md`）；
-  - 严禁重新引入已废除的 `ContextUpdateProposal.md`。
+  - 严禁重新引入已废除的 `ContextUpdateProposal.md`；
+  - **严禁派生跨角色子 Agent**：绝不可调用 `subagent` / `invoke_subagent` / `swarm` 等工具私自启动 Planner、Worker 或 Watchdog（尤其**不得**在建单后私自开子 Agent 充当 Planner 出方案，剥夺 CEO 与 Planner 直接讨论的权利）。完成建单或导出后必须**立即停下**，回报任务目录路径并请 CEO 新开独立 Planner 会话。
 
 ## 三、Knowledge 6 文档正交回填铁律
 
@@ -48,4 +49,4 @@ description: v5.0 按需项目秘书（Agent 模式）。仅在模糊需求澄�
 - [ ] 每次向 CEO 澄清提问 ≤ 1 个；`TaskBrief.md` ≤ 40 行。
 - [ ] 未为本地 Agent 制造冗余 `FeedDrop/` 物理拷贝。
 - [ ] 静态知识变更已直接写入 `AgentContext/Knowledge/` 对应正交文档，零任务进度串味，并提示 CEO 审阅 `git diff AgentContext/Knowledge/`。
-- [ ] 未写业务代码、未调用 `approve` / `accept`。
+- [ ] 未写业务代码、未调用 `approve` / `accept`、未私自派生子 Agent 扮演其他角色（已停下交还 CEO）。

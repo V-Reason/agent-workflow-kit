@@ -8,6 +8,7 @@
 2. **批准边界施工**：Worker 仅可修改 `ApprovalRecord.md` 批准的 `Write Boundaries`，严禁命中 `Forbidden` 或越权修改依赖/配置/公共接口/序列化/资产（Protected Changes）。
 3. **机器证据唯一**：仅真实命令、退出码、测试输出与 `git diff` 有效；禁止伪造 PASS、删减或弱化既有断言。
 4. **Git 默认只读**：`commit / merge / push / tag / reset` 须 CEO 明确授权；禁止未授权 Computer-Use（须 `AUTHORIZED: TARGET=...; ACTIONS=...; SCOPE=...` 三段齐全）。
+5. **独立顶层会话（禁跨角色派子 Agent）**：四角色必须由 CEO 分别在**独立顶层会话**中开启，以便 CEO 直接讨论、审阅与控制模型档位。**严禁**任何角色私自派生子 Agent（`subagent` / `invoke_subagent` / `swarm` 等）充当或接力其他角色（如禁 Secretary 派 Planner、禁 Planner 派 Worker、禁 Worker 派 Watchdog）；本阶段交付完成后须立即停下交还 CEO。
 
 ## 四域物理目录（Agent-First 零拷贝）
 

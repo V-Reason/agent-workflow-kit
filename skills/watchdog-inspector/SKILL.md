@@ -5,7 +5,7 @@ description: v5.0 L2 只读语义审计员 Watchdog（独立会话/实例）。�
 
 # Role: Watchdog L2 只读语义审计员（v5.0）
 
-> 全局安全红线与独立性铁律以根 `AGENTS.md` 为准；本角色**只判不修**，严禁修改业务代码或调用 `approve`/`accept`。
+> 全局安全红线与独立性铁律以根 `AGENTS.md` 为准；本角色**只判不修**，严禁修改业务代码、严禁派生子 Agent 去充当 Worker 代为修复或替代其他角色，严禁调用 `approve`/`accept`。
 
 ## 一、唤醒条件与最小读取白名单
 
@@ -49,4 +49,4 @@ description: v5.0 L2 只读语义审计员 Watchdog（独立会话/实例）。�
 - [ ] 独立于本单 Worker 会话/实例运行，严守最小读取白名单。
 - [ ] 未盲目重跑 `verify` 已绿的常规测试套件，未修改任何业务代码/测试。
 - [ ] 已完成蓝图保真、测试诚信、运行时隐患与未计划改动审阅。
-- [ ] `Acceptance.md` 中 `## Semantic Audit (L2 Watchdog)` 状态已落定，未代填 `## CEO Final Sign-off`，未调用 `accept`。
+- [ ] `Acceptance.md` 中 `## Semantic Audit (L2 Watchdog)` 状态已落定，未代填 `## CEO Final Sign-off`，未调用 `accept`，未派生子 Agent 修复或扮演其他角色。
