@@ -1,6 +1,6 @@
 # TASK BRIEF — tsk-NN
 
-> 使用：`python scripts/workflow-cli.py new-task . --title "..."` 自动生成；严控 ≤ 40 行意图卡片，禁写成小 Plan。
+> 使用：`python scripts/workflow-cli.py task new -t "..."` 自动生成；严控 ≤ 40 行意图卡片，禁写成小 Plan。
 
 Task ID: tsk-NN
 Workflow Version: v5.0

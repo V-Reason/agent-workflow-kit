@@ -326,7 +326,8 @@ class ValidateHandoverV5Tests(unittest.TestCase):
             check=False,
         )
         self.assertNotEqual(bad_mode.returncode, 0)
-        self.assertIn("--for worker", bad_mode.stderr)
+        self.assertIn("--role worker", bad_mode.stderr)
+        self.assertIn("task validate", bad_mode.stderr)
 
 
 if __name__ == "__main__":

@@ -48,8 +48,8 @@ description: v5.0 隔离施工员 Worker（Agent 模式，施工期独载）。�
 
 完成后运行结构自检（可选）并移交零 Token 机器门禁：
 ```bash
-python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-NN --for watchdog
-python scripts/workflow-cli.py verify AgentContext/Tasks/tsk-NN
+python scripts/workflow-cli.py task validate tsk-NN --role watchdog
+python scripts/workflow-cli.py task verify tsk-NN
 ```
 - **严禁跨角色派生子 Agent**：不得调用 `subagent` / `invoke_subagent` / `swarm` 等工具启动 Watchdog 自证验收、启动 Planner 修改范围或启动 Secretary；执行完毕并跑完 `verify` 后**立即停下**，由 CEO 查看结果或另开独立 Watchdog 会话。（Worker 严禁调用 `approve` / `accept`。）
 

@@ -14,12 +14,60 @@ from . import WORKFLOW_VERSION
 from .errors import UsageError
 from .ledger import upsert_board_ticket
 from .lockfile import LOCK_PATH, PROFILE_PATH, legacy_context_error
-from .task_id import next_task_id
+from .task_id import list_project_tasks, next_task_id
 from .validate_handover import _load_profile_identity
+
+_LEVEL_DEFAULTS_RISK: dict[str, str] = {
+    "L0": "R0",
+    "L1": "R1",
+    "L2": "R2",
+    "L3": "R3",
+}
 
 
 def _now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _normalize_level(raw: str) -> str:
+    cleaned = raw.strip().upper()
+    if cleaned in {"0", "1", "2", "3"}:
+        cleaned = f"L{cleaned}"
+    if cleaned not in _LEVEL_DEFAULTS_RISK:
+        raise UsageError(f"--level 非法：{raw!r}（仅支持 L0 / L1 / L2 / L3）")
+    return cleaned
+
+
+def _normalize_risk(raw: str | None, resolved_level: str) -> str:
+    if raw is None:
+        return _LEVEL_DEFAULTS_RISK[resolved_level]
+    cleaned = raw.strip().upper()
+    if cleaned in {"0", "1", "2", "3"}:
+        cleaned = f"R{cleaned}"
+    if cleaned not in {"R0", "R1", "R2", "R3"}:
+        raise UsageError(f"--risk 非法：{raw!r}（仅支持 R0 / R1 / R2 / R3）")
+    return cleaned
+
+
+def _resolve_level_and_risk(
+    *,
+    l0: bool,
+    l2: bool,
+    level: str | None,
+    risk: str | None,
+) -> tuple[str, str]:
+    chosen: list[str] = []
+    if l0:
+        chosen.append("L0")
+    if l2:
+        chosen.append("L2")
+    if level is not None:
+        chosen.append(_normalize_level(level))
+    if len(set(chosen)) > 1:
+        raise UsageError(f"任务级别参数冲突：{', '.join(chosen)}；请只指定一个级别")
+    resolved_level = chosen[0] if chosen else "L1"
+    resolved_risk = _normalize_risk(risk, resolved_level)
+    return resolved_level, resolved_risk
 
 
 def _detect_base_commit(project_root: Path, created_at: str) -> tuple[str, str]:
@@ -62,6 +110,8 @@ def _build_standard_brief(
     template_text: str,
     *,
     task_id: str,
+    task_level: str,
+    risk_level: str,
     project_profile: str,
     profile_hash: str,
     base_commit: str,
@@ -74,6 +124,10 @@ def _build_standard_brief(
     text = _replace_field_line(text, "Workflow Version", WORKFLOW_VERSION)
     text = _replace_field_line(text, "Project Profile", project_profile)
     text = _replace_field_line(text, "Profile Hash", profile_hash)
+    if re.search(r"^Task Level[:：]", text, re.MULTILINE):
+        text = _replace_field_line(
+            text, "Task Level", f"{task_level} / Risk Level: {risk_level}"
+        )
     if re.search(r"^Base Commit[:：]", text, re.MULTILINE):
         text = _replace_field_line(text, "Base Commit", base_commit)
     else:
@@ -134,8 +188,16 @@ def create_task(
     *,
     title: str | None = None,
     l0: bool = False,
+    l2: bool = False,
+    level: str | None = None,
+    risk: str | None = None,
 ) -> dict[str, object]:
     """Allocate the next tsk-NN directory, write prefilled TaskBrief.md, and register in ProjectBoard.md."""
+    resolved_level, resolved_risk = _resolve_level_and_risk(
+        l0=l0, l2=l2, level=level, risk=risk
+    )
+    is_l0 = resolved_level == "L0"
+
     root = project.resolve()
     if not root.is_dir():
         raise UsageError(f"项目目录不存在：{root}")
@@ -150,7 +212,7 @@ def create_task(
         )
     project_profile, profile_hash = identity
 
-    if not l0:
+    if not is_l0:
         template_path = tasks_dir / "Templates" / "TaskBrief.md"
         if not template_path.is_file():
             raise UsageError(f"缺少任务模板：{template_path}（请先运行 doctor 或 sync）")
@@ -168,7 +230,7 @@ def create_task(
 
     created_at = _now_iso()
     branch, base_commit = _detect_base_commit(root, created_at)
-    if l0:
+    if is_l0:
         brief_text = _build_l0_brief(
             task_id=task_id,
             project_profile=project_profile,
@@ -181,6 +243,8 @@ def create_task(
         brief_text = _build_standard_brief(
             template_text,
             task_id=task_id,
+            task_level=resolved_level,
+            risk_level=resolved_risk,
             project_profile=project_profile,
             profile_hash=profile_hash,
             base_commit=base_commit,
@@ -195,10 +259,10 @@ def create_task(
     upsert_board_ticket(
         root,
         task_id=task_id,
-        level="L0" if l0 else "L1",
-        status="EXECUTING" if l0 else "PLANNING",
-        branch=branch if l0 else f"ai/{task_id}",
-        plan_version="L0-mini" if l0 else "-",
+        level=resolved_level,
+        status="EXECUTING" if is_l0 else "PLANNING",
+        branch=branch if is_l0 else f"ai/{task_id}",
+        plan_version="L0-mini" if is_l0 else "-",
         modules="-",
         summary=(title.strip() if title and title.strip() else "待补充简报"),
     )
@@ -207,7 +271,10 @@ def create_task(
     return {
         "ok": True,
         "task_id": task_id,
-        "l0": l0,
+        "level": resolved_level,
+        "risk": resolved_risk,
+        "l0": is_l0,
+        "l2": resolved_level == "L2",
         "task_dir": str(task_dir),
         "relative_task_dir": rel_task_dir,
         "brief_path": str(brief_path),
@@ -219,15 +286,26 @@ def create_task(
 
 
 def add_new_task_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Register new-task subcommand arguments."""
+    """Register new-task / task new subcommand arguments."""
     parser.add_argument(
         "project",
         nargs="?",
         default=".",
         help="目标项目根目录（默认当前目录）",
     )
-    parser.add_argument("--title", help="任务标题/目标摘要")
-    parser.add_argument("--l0", action="store_true", help="创建 L0 mini 任务简报")
+    parser.add_argument("-t", "--title", help="任务标题/目标摘要")
+    parser.add_argument(
+        "-l",
+        "--level",
+        help="任务级别 L0|L1|L2|L3（默认 L1；L2 默认开启独立 Watchdog 语义审计）",
+    )
+    parser.add_argument(
+        "-r",
+        "--risk",
+        help="初始风险级别 R0|R1|R2|R3（默认与任务级别对齐）",
+    )
+    parser.add_argument("--l0", action="store_true", help="创建 L0 mini 任务简报（兼容旧别名）")
+    parser.add_argument("--l2", action="store_true", help="创建 L2 复杂任务简报（兼容旧别名）")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     return parser
 
@@ -238,14 +316,63 @@ def run_new_task_args(args: argparse.Namespace) -> int:
         Path(args.project),
         title=args.title,
         l0=bool(args.l0),
+        l2=bool(getattr(args, "l2", False)),
+        level=getattr(args, "level", None),
+        risk=getattr(args, "risk", None),
     )
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     rel = result["relative_task_dir"]
-    print(f"已创建任务：{result['task_id']} -> {rel}/TaskBrief.md（已自动登记 ProjectBoard.md）")
+    lvl = result["level"]
+    rsk = result["risk"]
+    print(
+        f"已创建 {lvl}/{rsk} 任务：{result['task_id']} -> {rel}/TaskBrief.md（已自动登记 ProjectBoard.md）"
+    )
+    tid = result["task_id"]
     if result["l0"]:
-        print(f"下一步：补充文件边界后派 Worker 施工，完成后运行 verify {rel} --l0")
+        print(f"下一步：补充文件边界后派 Worker 施工，完成后运行 task verify {tid} -l L0")
+    elif result["l2"]:
+        print(f"下一步：填写 TaskBrief.md 后交独立 Planner 出 L2 Plan-v01.md（默认 Verification Mode: AI_WATCHDOG）")
     else:
-        print(f"下一步：填写 TaskBrief.md 后直接交 Planner 出 Plan-v01.md（无需运行 stage）")
+        print(f"下一步：填写 TaskBrief.md 后直接交 Planner 出 Plan-v01.md（无需运行 task stage）")
+    return 0
+
+
+def add_task_list_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Register `task list` subcommand arguments."""
+    parser.add_argument(
+        "project",
+        nargs="?",
+        default=".",
+        help="目标项目根目录（默认当前目录）",
+    )
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
+    return parser
+
+
+def run_task_list_args(args: argparse.Namespace) -> int:
+    """Execute `task list` command from parsed argparse namespace."""
+    project = Path(args.project).expanduser().resolve()
+    if not (project / "AgentContext").is_dir():
+        raise UsageError(f"未在目标目录检测到 AgentContext/：{project}")
+    tasks = list_project_tasks(project)
+    if args.json:
+        print(
+            json.dumps(
+                {"status": "ok", "project": str(project), "count": len(tasks), "tasks": tasks},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+    if not tasks:
+        print(f"{project} 暂无 tsk-NN 任务（可用 task new -t \"...\" 创建）")
+        return 0
+    print(f"任务列表（{project}，共 {len(tasks)} 项）：")
+    for item in tasks:
+        print(
+            f"  {item['task_id']:<8} {item['level']}/{item['risk']:<3}  "
+            f"[{item['status']:<16}]  {item['title']}"
+        )
     return 0

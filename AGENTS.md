@@ -39,27 +39,29 @@ AgentContext/
 
 ```text
 [L1 默认 MACHINE_GATE — 仅 Planner + Worker 2 次 AI 会话]
-new-task -> Planner(Plan 0+6) -> CEO approve -> Worker(A01-A03) -> CLI verify(0 Token) -> CEO accept(自动刷 Board+Metrics)
+task new -> Planner(Plan 0+6) -> CEO task approve -> Worker(A01-A03) -> CLI task verify(0 Token) -> CEO task accept
 
 [L2 / R2+ 默认 AI_WATCHDOG]
-... -> CLI verify -> 独立 Watchdog(1-2 回合只读语义审计) -> CEO accept
+... -> CLI task verify -> 独立 Watchdog(1-2 回合只读语义审计) -> CEO task accept
 
 [L0 CEO 直派]
-new-task --l0 -> Worker -> CLI verify --l0 -> CEO accept --l0
+task new -l L0 -> Worker -> CLI task verify -l L0 -> CEO task accept -l L0
 ```
 
 - 尝试上限 `A01–A03`，升级 Planner 不计额度；范围/接口/依赖/AC 实质变化必须升版 `vNN+1` 重审。
-- `approve --watchdog / --no-watchdog` 可按需覆盖验证模式；静态知识无变更则 `accept` 后直接完结，不唤醒 Secretary。
+- `task approve --watchdog / --no-watchdog` 可按需覆盖验证模式；静态知识无变更则 `accept` 后直接完结，不唤醒 Secretary。
 - 角色间交接**仅通过磁盘凭证与 CEO 切换新会话完成**，严禁当前会话通过子 Agent 私自串行接力。
 
-## 5. 核心 CLI 速查（详参 `--help`）
+## 5. 核心 CLI 速查（详参 `--help` / REPL `?`）
 
 ```bash
-python scripts/workflow-cli.py create|attach|sync|reinstall|backup|remove|status|doctor <path>
-python scripts/workflow-cli.py new-task [path] --title "..." [--l0]
-python scripts/workflow-cli.py validate <task_dir> --for planner|worker|watchdog|archive [--l0]
-python scripts/workflow-cli.py approve <task_dir> [--watchdog|--no-watchdog] [--conditions "..."] [--yes]
-python scripts/workflow-cli.py verify <task_dir> [--l0] [--dry-run] [--json]
-python scripts/workflow-cli.py accept <task_dir> --decision ACCEPT|ACCEPT_WITH_FOLLOW_UP|REJECT [--ac AC-02=PASS] [--yes]
-python scripts/workflow-cli.py stage <task_dir> --chat [--role planner] [--files ...] [--append --reason "..."]
+python scripts/workflow-cli.py project create|attach|status|doctor|sync|reinstall|backup|remove <path>
+python scripts/workflow-cli.py task list [project]                                 # 列出任务与状态
+python scripts/workflow-cli.py task new [project] -t "..." [-l L0|L1|L2|L3] [-r R0..R3]
+python scripts/workflow-cli.py task rm <task> [-p <project>] [--keep-metrics] [-n] [-y]
+python scripts/workflow-cli.py task validate <task> --role planner|worker|watchdog|archive [-l L0]
+python scripts/workflow-cli.py task approve <task> [--watchdog|--no-watchdog] [--conditions "..."] [-y]
+python scripts/workflow-cli.py task verify <task> [-l L0] [-n] [--json]
+python scripts/workflow-cli.py task accept <task> -d ACCEPT|ACCEPT_WITH_FOLLOW_UP|REJECT [--ac AC-02=PASS] [-y]
+python scripts/workflow-cli.py task stage <task> --chat [--role planner] [--files ...] [--append --reason "..."]
 ```

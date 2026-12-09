@@ -14,6 +14,13 @@ from typing import Any, Callable
 
 from . import KIT_VERSION, PROFILE_SCHEMA_VERSION, WORKFLOW_VERSION
 from .assembly import assemble_project, write_conflict_report
+from .command_specs import (
+    COMMAND_SPEC_MAP,
+    DOMAIN_ACTION_MAP,
+    DOMAIN_SUMMARIES,
+    CommandSpec,
+    render_command_card,
+)
 from .errors import DoctorError, UsageError, WorkflowError
 from .lifecycle import (
     backup_workflow,
@@ -36,17 +43,98 @@ from .signoff import (
 )
 from .stage_context import add_stage_arguments, run_stage_args
 from .status import doctor_project, project_status
-from .task_new import add_new_task_arguments, run_new_task_args
+from .task_delete import add_delete_task_arguments, run_delete_task_args
+from .task_new import (
+    add_new_task_arguments,
+    add_task_list_arguments,
+    run_new_task_args,
+    run_task_list_args,
+)
 from .ui import Palette, resolve_enabled
 from .validate_handover import add_validate_arguments, run_validate_args
 from .verify import add_verify_arguments, run_verify_args
 
 
+def _render_domain_help(domain: str, palette: Palette) -> str:
+    summary = DOMAIN_SUMMARIES.get(domain, "")
+    lines = [
+        f"{palette.bold(f'workflow-cli {domain}')} — {summary}",
+        f"{palette.meta('用法:')} workflow-cli {domain} <动作> [目标] [选项]",
+        "",
+        palette.meta("可用动作:"),
+    ]
+    for spec in DOMAIN_ACTION_MAP.get(domain, ()):
+        pos = " ".join(p.metavar for p in spec.positionals)
+        sig = f"{spec.action} {pos}".strip()
+        lines.append(f"  {palette.info(f'{sig:<28}')} {spec.summary}")
+    lines.append("")
+    lines.append(palette.muted(f"查看子命令参数明细：workflow-cli {domain} <动作> --help"))
+    return "\n".join(lines) + "\n"
+
+
+def _render_root_help(palette: Palette) -> str:
+    lines = [
+        f"{palette.bold('workflow-cli.py')} ({KIT_VERSION} / {WORKFLOW_VERSION}) — 统一项目与任务治理工具",
+        f"{palette.meta('用法:')} workflow-cli <域> <动作> [目标] [选项]  （无参数进入交互 REPL）",
+    ]
+    for domain in ("project", "task", "profile"):
+        lines.append("")
+        lines.append(f"{palette.meta(f'[{domain}]')} {DOMAIN_SUMMARIES[domain]}")
+        for spec in DOMAIN_ACTION_MAP.get(domain, ()):
+            pos = " ".join(p.metavar for p in spec.positionals)
+            cmd_str = f"{domain} {spec.action} {pos}".strip()
+            lines.append(f"  {palette.info(f'{cmd_str:<32}')} {spec.summary}")
+    lines.extend(
+        [
+            "",
+            palette.meta("高频快捷入口 & 兼容支持:"),
+            f"  {palette.info('status / doctor [path]'.ljust(32))} 等价于 project status / project doctor",
+            f"  {palette.muted('兼容旧平铺命令'.ljust(26))} create, attach, sync, new-task, rm-task, stage, validate, approve, verify, accept",
+            "",
+            palette.muted("查看单条命令完整参数含义：workflow-cli <域> <动作> --help"),
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 class _CliParser(argparse.ArgumentParser):
-    """Raise UsageError instead of exiting the process on invalid arguments."""
+    """Raise UsageError with structured Chinese parameter hints on invalid arguments."""
+
+    def __init__(
+        self,
+        *args: Any,
+        command_spec: CommandSpec | None = None,
+        domain_name: str | None = None,
+        is_root: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        self.command_spec = command_spec
+        self.domain_name = domain_name
+        self.is_root = is_root
+        super().__init__(*args, **kwargs)
+
+    def format_help(self) -> str:
+        pal = _make_palette()
+        if self.command_spec is not None:
+            return render_command_card(self.command_spec, pal) + "\n"
+        if self.domain_name is not None:
+            return _render_domain_help(self.domain_name, pal)
+        if self.is_root:
+            return _render_root_help(pal)
+        return super().format_help()
 
     def error(self, message: str) -> None:  # type: ignore[override]
-        raise UsageError(message)
+        pal = _make_palette()
+        hint: str | None = None
+        if self.command_spec is not None:
+            flag_match = re.search(r"(--?[A-Za-z0-9-]+)", message)
+            highlight = flag_match.group(1) if flag_match else None
+            hint = render_command_card(self.command_spec, pal, highlight_flag=highlight)
+        elif self.domain_name is not None:
+            hint = _render_domain_help(self.domain_name, pal).rstrip()
+        elif self.is_root:
+            hint = _render_root_help(pal).rstrip()
+        raise UsageError(message, hint=hint)
 
 
 def _kit_root() -> Path:
@@ -1157,87 +1245,97 @@ def _add_assembly_options(parser: argparse.ArgumentParser, *, allow_add_layers: 
     parser.add_argument("--name", help="项目名称")
     parser.add_argument("--variable", action="append", help="模板变量 key=value")
     parser.add_argument("--profile-root", action="append", default=[], help="外部 profile 目录")
-    parser.add_argument("--dry-run", action="store_true", help="仅预览")
-    parser.add_argument("--yes", action="store_true", help="跳过确认")
+    parser.add_argument("-n", "--dry-run", action="store_true", help="仅预览")
+    parser.add_argument("-y", "--yes", action="store_true", help="跳过确认")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     parser.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
     parser.add_argument("--accept-protected", action="store_true", help="允许受保护变更")
     parser.add_argument("--git-init", action="store_true", help="初始化 Git")
     parser.add_argument("--install-python-deps", action="store_true", help="运行 uv sync")
-    parser.add_argument(
+    track_group = parser.add_mutually_exclusive_group()
+    track_group.add_argument(
+        "--git-track",
         "--git-track-workflow",
-        action=argparse.BooleanOptionalAction,
+        dest="git_track_workflow",
+        action="store_true",
         default=None,
-        help="Git 追踪工作流文件（默认开启；--no-git-track-workflow 忽略）",
+        help="Git 追踪工作流文件（默认开启）",
     )
-    parser.add_argument(
+    track_group.add_argument(
+        "--no-git-track",
+        "--no-git-track-workflow",
+        dest="git_track_workflow",
+        action="store_false",
+        default=None,
+        help="不让 Git 追踪工作流文件",
+    )
+    lfs_group = parser.add_mutually_exclusive_group()
+    lfs_group.add_argument(
         "--git-lfs",
-        action=argparse.BooleanOptionalAction,
+        dest="git_lfs",
+        action="store_true",
         default=None,
         help="为 Unity 二进制资产启用 Git LFS（默认关闭）",
     )
-
-
-def _build_parser() -> argparse.ArgumentParser:
-    parser = _CliParser(
-        prog="workflow-cli.py",
-        description=f"Agent Workflow Kit {WORKFLOW_VERSION}",
+    lfs_group.add_argument(
+        "--no-git-lfs",
+        dest="git_lfs",
+        action="store_false",
+        default=None,
+        help="不启用 Unity Git LFS",
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {KIT_VERSION}")
-    subparsers = parser.add_subparsers(dest="command")
 
-    create = subparsers.add_parser("create", help="新建项目或空 Unity 工程")
-    _add_assembly_options(create, allow_add_layers=False)
 
-    attach = subparsers.add_parser("attach", help="装配现有项目或追加层")
-    _add_assembly_options(attach, allow_add_layers=True)
+def _add_status_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("path", nargs="?", default=".")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
 
-    status = subparsers.add_parser("status", help="查看托管状态")
-    status.add_argument("path")
-    status.add_argument("--json", action="store_true", help="输出 JSON")
 
-    doctor = subparsers.add_parser("doctor", help="离线完整性自检")
-    doctor.add_argument("path")
-    doctor.add_argument("--json", action="store_true", help="输出 JSON")
+def _add_sync_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("path", nargs="?", default=".")
+    parser.add_argument("--kit-root", "--from", dest="from_kit", required=False, help="套件根目录")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--check", action="store_true", help="仅检查（默认）")
+    action.add_argument("--apply", action="store_true", help="应用更新写入磁盘")
+    parser.add_argument("--profile-root", action="append", default=[], help="外部 profile 目录")
+    parser.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
+    parser.add_argument("--accept-protected", action="store_true", help="允许受保护变更")
+    parser.add_argument(
+        "--update-seeded",
+        "--with-seeded",
+        dest="update_seeded",
+        action="store_true",
+        help="更新未修改 SEEDED 模板",
+    )
+    parser.add_argument("--diff", action="store_true", help="预览文本差异")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
 
-    sync = subparsers.add_parser("sync", help="检查或同步套件更新")
-    sync.add_argument("path")
-    sync.add_argument("--from", dest="from_kit", required=False, help="kit 根目录")
-    action = sync.add_mutually_exclusive_group()
-    action.add_argument("--check", action="store_true", help="仅检查")
-    action.add_argument("--apply", action="store_true", help="应用更新")
-    sync.add_argument("--profile-root", action="append", default=[], help="外部 profile 目录")
-    sync.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
-    sync.add_argument("--accept-protected", action="store_true", help="允许受保护变更")
-    sync.add_argument("--update-seeded", action="store_true", help="更新未修改 SEEDED 模板")
-    sync.add_argument("--diff", action="store_true", help="预览文本差异")
-    sync.add_argument("--json", action="store_true", help="输出 JSON")
 
-    reinstall = subparsers.add_parser("reinstall", help="清理并重装工作流文件")
-    reinstall.add_argument("path")
-    reinstall.add_argument("--layers", action="append", default=[], help="覆盖层组合")
-    reinstall.add_argument("--name", help="项目名")
-    reinstall.add_argument("--variable", action="append", default=[], help="模板变量 key=value")
-    reinstall.add_argument("--profile-root", action="append", default=[], help="外部 profile 目录")
-    reinstall.add_argument("--from", dest="from_kit", required=False, help="kit 根目录")
-    reinstall_track = reinstall.add_mutually_exclusive_group()
+def _add_reinstall_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("path")
+    parser.add_argument("--layers", action="append", default=[], help="覆盖层组合")
+    parser.add_argument("--name", help="项目名")
+    parser.add_argument("--variable", action="append", default=[], help="模板变量 key=value")
+    parser.add_argument("--profile-root", action="append", default=[], help="外部 profile 目录")
+    parser.add_argument("--kit-root", "--from", dest="from_kit", required=False, help="套件根目录")
+    reinstall_track = parser.add_mutually_exclusive_group()
     reinstall_track.add_argument(
-        "--git-track-workflow",
         "--git-track",
+        "--git-track-workflow",
         dest="git_track_workflow",
         action="store_true",
         default=None,
         help="让 Git 追踪工作流文件",
     )
     reinstall_track.add_argument(
-        "--no-git-track-workflow",
         "--no-git-track",
+        "--no-git-track-workflow",
         dest="git_track_workflow",
         action="store_false",
         default=None,
         help="不让 Git 追踪工作流文件",
     )
-    reinstall_lfs = reinstall.add_mutually_exclusive_group()
+    reinstall_lfs = parser.add_mutually_exclusive_group()
     reinstall_lfs.add_argument(
         "--git-lfs",
         dest="git_lfs",
@@ -1252,61 +1350,156 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="不启用 Unity Git LFS",
     )
-    reinstall.add_argument("--accept-protected", action="store_true", help="允许受保护变更")
-    reinstall.add_argument("--with-seeded", action="store_true", help="覆盖核心 SEEDED 模板")
-    reinstall.add_argument("--backup", action="store_true", help="重装前先备份")
-    reinstall.add_argument("--backup-to", help="备份输出路径")
-    reinstall.add_argument("--dry-run", action="store_true", help="仅预演")
-    reinstall.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
-    reinstall.add_argument("--yes", action="store_true", help="确认执行")
-    reinstall.add_argument("--json", action="store_true", help="输出 JSON")
+    parser.add_argument("--accept-protected", action="store_true", help="允许受保护变更")
+    parser.add_argument(
+        "--update-seeded",
+        "--with-seeded",
+        dest="with_seeded",
+        action="store_true",
+        help="覆盖核心 SEEDED 模板",
+    )
+    parser.add_argument("--backup", action="store_true", help="重装前先备份")
+    parser.add_argument("--backup-to", help="备份输出路径")
+    parser.add_argument("-n", "--dry-run", action="store_true", help="仅预演")
+    parser.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
+    parser.add_argument("-y", "--yes", action="store_true", help="确认执行")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
 
-    backup = subparsers.add_parser("backup", help="备份工作流文件")
-    backup.add_argument("path")
-    backup.add_argument("--to", dest="to_path", help="输出 zip 文件或目录")
-    backup.add_argument("--dry-run", action="store_true", help="仅预览清单")
-    backup.add_argument("--json", action="store_true", help="输出 JSON")
 
-    remove = subparsers.add_parser("remove", help="移除工作流文件")
-    remove.add_argument("path")
-    remove.add_argument("--keep-context", action="store_true", help="保留任务台账与上下文文档")
-    remove.add_argument("--backup", action="store_true", help="删除前先备份")
-    remove.add_argument("--backup-to", help="备份输出路径")
-    remove.add_argument("--dry-run", action="store_true", help="仅预览将删除项")
-    remove.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
-    remove.add_argument("--yes", action="store_true", help="确认执行")
-    remove.add_argument("--json", action="store_true", help="输出 JSON")
+def _add_backup_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("path", nargs="?", default=".")
+    parser.add_argument("--backup-to", "--to", dest="to_path", help="输出 zip 文件或目录")
+    parser.add_argument("-n", "--dry-run", action="store_true", help="仅预览清单")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
 
-    profile = subparsers.add_parser("profile", help="管理声明式 profile")
-    profile_sub = profile.add_subparsers(dest="profile_action", required=True)
-    profile_list = profile_sub.add_parser("list", help="列出可用 profile")
-    profile_list.add_argument("--profile-root", action="append", default=[])
-    profile_list.add_argument("--json", action="store_true")
-    profile_validate = profile_sub.add_parser("validate", help="校验 profile 目录")
-    profile_validate.add_argument("path")
-    profile_validate.add_argument("--json", action="store_true")
-    profile_init = profile_sub.add_parser("init", help="初始化自定义 profile")
-    profile_init.add_argument("path")
-    profile_init.add_argument("--id", required=True)
-    profile_init.add_argument("--json", action="store_true")
 
-    new_task_parser = subparsers.add_parser("new-task", help="新建 tsk-NN 任务并登记 ProjectBoard")
-    add_new_task_arguments(new_task_parser)
+def _add_remove_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("path")
+    parser.add_argument("--keep-context", action="store_true", help="保留任务台账与上下文文档")
+    parser.add_argument("--backup", action="store_true", help="删除前先备份")
+    parser.add_argument("--backup-to", "--to", dest="backup_to", help="备份输出路径")
+    parser.add_argument("-n", "--dry-run", action="store_true", help="仅预览将删除项")
+    parser.add_argument("--allow-dirty", action="store_true", help="允许脏工作区")
+    parser.add_argument("-y", "--yes", action="store_true", help="确认执行")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
 
-    stage_parser = subparsers.add_parser("stage", help="按需导出网页端 Chat 投喂包（--chat）")
-    add_stage_arguments(stage_parser)
 
-    validate_parser = subparsers.add_parser("validate", help="校验交接包与 Diff 边界")
-    add_validate_arguments(validate_parser)
+def _configure_action_parser(parser: argparse.ArgumentParser, domain: str, action: str) -> None:
+    if domain == "project":
+        if action == "create":
+            _add_assembly_options(parser, allow_add_layers=False)
+        elif action == "attach":
+            _add_assembly_options(parser, allow_add_layers=True)
+        elif action in {"status", "doctor"}:
+            _add_status_options(parser)
+        elif action == "sync":
+            _add_sync_options(parser)
+        elif action == "reinstall":
+            _add_reinstall_options(parser)
+        elif action == "backup":
+            _add_backup_options(parser)
+        elif action == "remove":
+            _add_remove_options(parser)
+    elif domain == "task":
+        if action == "list":
+            add_task_list_arguments(parser)
+        elif action == "new":
+            add_new_task_arguments(parser)
+        elif action == "rm":
+            add_delete_task_arguments(parser)
+        elif action == "stage":
+            add_stage_arguments(parser)
+        elif action == "validate":
+            add_validate_arguments(parser)
+        elif action == "approve":
+            add_approve_arguments(parser)
+        elif action == "verify":
+            add_verify_arguments(parser)
+        elif action == "accept":
+            add_accept_arguments(parser)
+    elif domain == "profile":
+        if action == "list":
+            parser.add_argument("--profile-root", action="append", default=[])
+            parser.add_argument("--json", action="store_true")
+        elif action == "validate":
+            parser.add_argument("path")
+            parser.add_argument("--json", action="store_true")
+        elif action == "init":
+            parser.add_argument("path")
+            parser.add_argument("--id", required=True)
+            parser.add_argument("--json", action="store_true")
+    parser.set_defaults(_canonical=(domain, action), _subparser=parser)
 
-    approve_parser = subparsers.add_parser("approve", help="CEO 审批最新 Plan 并生成 ApprovalRecord")
-    add_approve_arguments(approve_parser)
 
-    verify_parser = subparsers.add_parser("verify", help="0-Token 实跑门禁与 Diff 审计并生成 Acceptance")
-    add_verify_arguments(verify_parser)
+def _build_parser() -> argparse.ArgumentParser:
+    parser = _CliParser(
+        prog="workflow-cli.py",
+        description=f"Agent Workflow Kit {WORKFLOW_VERSION}",
+        is_root=True,
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {KIT_VERSION}")
+    subparsers = parser.add_subparsers(dest="command")
 
-    accept_parser = subparsers.add_parser("accept", help="CEO 终审签收并自动更新看板与 Metrics")
-    add_accept_arguments(accept_parser)
+    # 1. Canonical two-tier `<domain> <action>` parsers
+    project_parser = subparsers.add_parser(
+        "project",
+        domain_name="project",
+        help=DOMAIN_SUMMARIES["project"],
+    )
+    project_sub = project_parser.add_subparsers(dest="project_action")
+    for spec in DOMAIN_ACTION_MAP["project"]:
+        sub = project_sub.add_parser(
+            spec.action,
+            aliases=list(spec.aliases),
+            command_spec=spec,
+            help=spec.summary,
+        )
+        _configure_action_parser(sub, "project", spec.action)
+
+    task_parser = subparsers.add_parser(
+        "task",
+        domain_name="task",
+        help=DOMAIN_SUMMARIES["task"],
+    )
+    task_sub = task_parser.add_subparsers(dest="task_action")
+    for spec in DOMAIN_ACTION_MAP["task"]:
+        sub = task_sub.add_parser(
+            spec.action,
+            aliases=list(spec.aliases),
+            command_spec=spec,
+            help=spec.summary,
+        )
+        _configure_action_parser(sub, "task", spec.action)
+
+    profile_parser = subparsers.add_parser(
+        "profile",
+        domain_name="profile",
+        help=DOMAIN_SUMMARIES["profile"],
+    )
+    profile_sub = profile_parser.add_subparsers(dest="profile_action")
+    for spec in DOMAIN_ACTION_MAP["profile"]:
+        sub = profile_sub.add_parser(
+            spec.action,
+            aliases=list(spec.aliases),
+            command_spec=spec,
+            help=spec.summary,
+        )
+        _configure_action_parser(sub, "profile", spec.action)
+
+    # 2. Top-level shortcuts (`status` / `doctor`) & legacy flat compatibility aliases
+    for spec in DOMAIN_ACTION_MAP["project"] + DOMAIN_ACTION_MAP["task"]:
+        if not spec.legacy_commands:
+            continue
+        primary_legacy = spec.legacy_commands[0]
+        extra_legacy = list(spec.legacy_commands[1:])
+        sub = subparsers.add_parser(
+            primary_legacy,
+            aliases=extra_legacy,
+            command_spec=spec,
+            help=spec.summary,
+        )
+        _configure_action_parser(sub, spec.domain, spec.action)
+
     return parser
 
 
@@ -1327,6 +1520,10 @@ def _emit_error(
             )
     else:
         print(palette.err(str(exc)), file=sys.stderr)
+        hint = getattr(exc, "hint", None)
+        if hint:
+            print("", file=sys.stderr)
+            print(hint, file=sys.stderr)
     return exc.exit_code
 
 
@@ -1348,42 +1545,55 @@ def dispatch_args(
     except WorkflowError as exc:
         return _emit_error(exc, argv, pal)
 
+    canonical = getattr(args, "_canonical", None)
+    active_parser = getattr(args, "_subparser", parser)
     try:
-        if args.command in {"create", "attach"}:
-            return _assemble_command(args, args.command, pal)
-        if args.command == "status":
-            return _status_command(args, pal)
-        if args.command == "doctor":
-            return _doctor_command(args, pal)
-        if args.command == "sync":
-            if not args.apply and not args.check:
-                args.check = True
-            return _sync_command(args, pal)
-        if args.command == "reinstall":
-            return _reinstall_command(args, pal)
-        if args.command == "backup":
-            return _backup_command(args, pal)
-        if args.command == "remove":
-            return _remove_command(args, pal)
-        if args.command == "profile":
-            return _profile_command(args, pal)
-        if args.command == "new-task":
-            return run_new_task_args(args)
-        if args.command == "stage":
-            return run_stage_args(args)
-        if args.command == "validate":
-            return run_validate_args(args, error_fn=parser.error)
-        if args.command == "approve":
-            return run_approve_args(args)
-        if args.command == "verify":
-            return run_verify_args(args)
-        if args.command == "accept":
-            return run_accept_args(args)
+        if canonical is not None:
+            domain, action = canonical
+            if domain == "project":
+                if action in {"create", "attach"}:
+                    return _assemble_command(args, action, pal)
+                if action == "status":
+                    return _status_command(args, pal)
+                if action == "doctor":
+                    return _doctor_command(args, pal)
+                if action == "sync":
+                    if not args.apply and not args.check:
+                        args.check = True
+                    return _sync_command(args, pal)
+                if action == "reinstall":
+                    return _reinstall_command(args, pal)
+                if action == "backup":
+                    return _backup_command(args, pal)
+                if action == "remove":
+                    return _remove_command(args, pal)
+            elif domain == "task":
+                if action == "list":
+                    return run_task_list_args(args)
+                if action == "new":
+                    return run_new_task_args(args)
+                if action == "rm":
+                    return run_delete_task_args(args)
+                if action == "stage":
+                    return run_stage_args(args)
+                if action == "validate":
+                    return run_validate_args(args, error_fn=active_parser.error)
+                if action == "approve":
+                    return run_approve_args(args)
+                if action == "verify":
+                    return run_verify_args(args)
+                if action == "accept":
+                    return run_accept_args(args)
+            elif domain == "profile":
+                return _profile_command(args, pal)
     except DoctorError as exc:
         return _emit_error(exc, argv, pal)
     except WorkflowError as exc:
         return _emit_error(exc, argv, pal)
 
+    if getattr(args, "command", None) in {"project", "task", "profile"}:
+        print(_render_domain_help(args.command, pal), end="")
+        return 2
     parser.print_help()
     return 2
 

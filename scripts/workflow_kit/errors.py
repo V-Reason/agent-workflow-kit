@@ -14,6 +14,10 @@ class UsageError(WorkflowError):
 
     exit_code = 2
 
+    def __init__(self, message: str, *, hint: str | None = None) -> None:
+        super().__init__(message)
+        self.hint = hint
+
 
 class ConflictError(WorkflowError):
     """Safe assembly cannot continue without user resolution."""

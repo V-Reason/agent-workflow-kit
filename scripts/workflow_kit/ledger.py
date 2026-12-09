@@ -197,7 +197,45 @@ def clear_board_attention(project_root: Path, task_id: str) -> bool:
     before, body, after = parts
     updated_body = _delete_table_rows(body, key_col_index=1, key_value=task_id)
     updated = (before + updated_body + after).rstrip() + "\n"
+    if updated == text:
+        return False
     board_path.write_text(updated, encoding="utf-8")
+    return True
+
+
+def remove_board_ticket(project_root: Path, task_id: str) -> bool:
+    """Remove any Ticket Index rows for task_id."""
+    board_path = project_root / BOARD_RELPATH
+    if not board_path.is_file():
+        return False
+    text = board_path.read_text(encoding="utf-8")
+    parts = _split_section(text, "Ticket Index")
+    if parts is None:
+        return False
+    before, body, after = parts
+    updated_body = _delete_table_rows(body, key_col_index=0, key_value=task_id)
+    updated = (before + updated_body + after).rstrip() + "\n"
+    if updated == text:
+        return False
+    board_path.write_text(updated, encoding="utf-8")
+    return True
+
+
+def remove_metrics_row(project_root: Path, task_id: str) -> bool:
+    """Remove any Task Run Log rows for task_id in Workflow/Metrics.md."""
+    metrics_path = project_root / METRICS_RELPATH
+    if not metrics_path.is_file():
+        return False
+    text = metrics_path.read_text(encoding="utf-8")
+    parts = _split_section(text, "Task Run Log")
+    if parts is None:
+        return False
+    before, body, after = parts
+    updated_body = _delete_table_rows(body, key_col_index=1, key_value=task_id)
+    updated = (before + updated_body + after).rstrip() + "\n"
+    if updated == text:
+        return False
+    metrics_path.write_text(updated, encoding="utf-8")
     return True
 
 

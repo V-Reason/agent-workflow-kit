@@ -14,7 +14,7 @@ from pathlib import Path
 from . import WORKFLOW_VERSION
 from .errors import UsageError
 from .ledger import clear_board_attention, upsert_board_attention, upsert_board_ticket
-from .task_id import TASK_ID_HINT, classify_task_id
+from .task_id import TASK_ID_HINT, classify_task_id, resolve_l0_flag, resolve_task_dir_arg
 from .validate_handover import (
     PLAN_FILE_PATTERN,
     TASK_LEVEL_FIELD_RE,
@@ -472,24 +472,36 @@ def verify_task(
 
 
 def add_verify_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Register verify subcommand arguments."""
-    parser.add_argument("task_dir", help="任务目录，如 AgentContext/Tasks/tsk-01")
-    parser.add_argument("--l0", action="store_true", help="L0 快速通道")
+    """Register verify / task verify subcommand arguments."""
+    parser.add_argument("task_dir", help="任务 ID（如 tsk-01）或任务目录路径")
+    parser.add_argument("-p", "--project", help="可选项目根目录（传入纯 Task ID 时用于定位）")
+    parser.add_argument(
+        "-l",
+        "--level",
+        dest="level",
+        help="任务等级 L0|L1|L2|L3（L0 启用快速通道规则）",
+    )
+    parser.add_argument("--l0", action="store_true", help="L0 快速通道（兼容旧别名）")
     parser.add_argument(
         "--timeout",
         type=int,
         default=300,
         help="单条门禁命令超时秒数（默认 300）",
     )
-    parser.add_argument("--dry-run", action="store_true", help="仅解析命令与 Diff，不执行也不写文件")
+    parser.add_argument("-n", "--dry-run", action="store_true", help="仅解析命令与 Diff，不执行也不写文件")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     return parser
 
 
 def run_verify_args(args: argparse.Namespace) -> int:
+    try:
+        l0 = resolve_l0_flag(bool(args.l0), getattr(args, "level", None))
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+    resolved_task = resolve_task_dir_arg(args.task_dir, project=getattr(args, "project", None))
     return verify_task(
-        Path(args.task_dir),
-        l0=bool(args.l0),
+        resolved_task,
+        l0=l0,
         timeout=int(args.timeout),
         dry_run=bool(args.dry_run),
         as_json=bool(args.json),

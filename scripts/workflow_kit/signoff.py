@@ -21,7 +21,7 @@ from .ledger import (
     upsert_board_ticket,
 )
 from .lockfile import LOCK_PATH
-from .task_id import TASK_ID_HINT, classify_task_id
+from .task_id import TASK_ID_HINT, classify_task_id, resolve_l0_flag, resolve_task_dir_arg
 from .validate_handover import (
     ACCEPTANCE_DECISIONS,
     AC_RESULTS,
@@ -729,8 +729,9 @@ def accept_task(
 
 
 def add_approve_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Register approve subcommand arguments."""
-    parser.add_argument("task_dir", help="任务目录，如 AgentContext/Tasks/tsk-01")
+    """Register approve / task approve subcommand arguments."""
+    parser.add_argument("task_dir", help="任务 ID（如 tsk-01）或任务目录路径")
+    parser.add_argument("-p", "--project", help="可选项目根目录（传入纯 Task ID 时用于定位）")
     parser.add_argument("--plan", help="指定 Plan 版本（必须为最新版，如 v01）")
     parser.add_argument("--conditions", help="附加审批约束（传入则 Decision 为 APPROVED WITH CONDITIONS）")
     parser.add_argument("--approver", help="批准人（默认 git config user.name 或 CEO）")
@@ -749,15 +750,16 @@ def add_approve_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentP
         default=None,
         help="免除独立 Watchdog，仅走机器门禁（MACHINE_GATE）",
     )
-    parser.add_argument("--force", action="store_true", help="覆盖已有 ApprovalRecord 或已批准 Plan")
-    parser.add_argument("--yes", action="store_true", help="跳过交互确认直接写入")
+    parser.add_argument("-f", "--force", action="store_true", help="覆盖已有 ApprovalRecord 或已批准 Plan")
+    parser.add_argument("-y", "--yes", action="store_true", help="跳过交互确认直接写入")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     return parser
 
 
 def run_approve_args(args: argparse.Namespace) -> int:
+    resolved_task = resolve_task_dir_arg(args.task_dir, project=getattr(args, "project", None))
     return approve_task(
-        Path(args.task_dir),
+        resolved_task,
         plan=args.plan,
         conditions=args.conditions,
         approver=args.approver,
@@ -769,9 +771,11 @@ def run_approve_args(args: argparse.Namespace) -> int:
 
 
 def add_accept_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Register accept subcommand arguments."""
-    parser.add_argument("task_dir", help="任务目录，如 AgentContext/Tasks/tsk-01")
+    """Register accept / task accept subcommand arguments."""
+    parser.add_argument("task_dir", help="任务 ID（如 tsk-01）或任务目录路径")
+    parser.add_argument("-p", "--project", help="可选项目根目录（传入纯 Task ID 时用于定位）")
     parser.add_argument(
+        "-d",
         "--decision",
         required=True,
         help="ACCEPT | ACCEPT_WITH_FOLLOW_UP | REJECT",
@@ -784,20 +788,31 @@ def add_accept_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentPa
         default=[],
         help="显式覆盖 CEO 执行项结果，如 --ac AC-02=FAIL（可多次传入）",
     )
-    parser.add_argument("--l0", action="store_true", help="L0 快速通道")
-    parser.add_argument("--force", action="store_true", help="覆盖已有的用户决定")
-    parser.add_argument("--yes", action="store_true", help="跳过交互确认直接写入")
+    parser.add_argument(
+        "-l",
+        "--level",
+        dest="level",
+        help="任务等级 L0|L1|L2|L3（L0 启用快速通道签收）",
+    )
+    parser.add_argument("--l0", action="store_true", help="L0 快速通道（兼容旧别名）")
+    parser.add_argument("-f", "--force", action="store_true", help="覆盖已有的用户决定")
+    parser.add_argument("-y", "--yes", action="store_true", help="跳过交互确认直接写入")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     return parser
 
 
 def run_accept_args(args: argparse.Namespace) -> int:
+    try:
+        l0 = resolve_l0_flag(bool(args.l0), getattr(args, "level", None))
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+    resolved_task = resolve_task_dir_arg(args.task_dir, project=getattr(args, "project", None))
     return accept_task(
-        Path(args.task_dir),
+        resolved_task,
         decision=args.decision,
         note=args.note,
         ac_overrides=args.ac_overrides,
-        l0=bool(args.l0),
+        l0=l0,
         force=bool(args.force),
         yes=bool(args.yes),
         as_json=bool(args.json),

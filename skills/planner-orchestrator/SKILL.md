@@ -28,7 +28,7 @@ description: v5.0 架构大脑 Planner（已合并原 task-brief-writer）。Age
   - **严禁**在 Plan 中编写完整业务函数实现、CRUD 胶水代码、CLI 解析样板或完整前端 UI/样式代码。
 - **受限 `Core Code Blueprint: LOCKED`**：
   - **仅限**高危数学/物理推导内核、复杂并发/状态机转换核或高安全原语允许给出锁定代码块；
-  - 在第 2 章末尾补充 `### Core Code Blueprint`（`Unit | Target Path | Locked Elements` 表 + `#### BP-01` 代码块），**所有锁定代码块合计软上限 ≤ 200 行**（超限将触发 `validate --for planner` 告警），且每个 `Target Path` 必须在 `Write Boundaries` 内且不命中 `Forbidden`。
+  - 在第 2 章末尾补充 `### Core Code Blueprint`（`Unit | Target Path | Locked Elements` 表 + `#### BP-01` 代码块），**所有锁定代码块合计软上限 ≤ 200 行**（超限将触发 `task validate --role planner` 告警），且每个 `Target Path` 必须在 `Write Boundaries` 内且不命中 `Forbidden`。
 
 ## 三、撰写 `Plan-vNN.md`（0. Metadata + 6 章）
 
@@ -56,7 +56,7 @@ Profile Hash: <sha256:...>
 ## 四、交接与重规划（禁跨角色子 Agent）
 
 - **严禁私自派生下游子 Agent**：Planner 必须直接面向 CEO 讨论架构与取舍；**严禁**调用 `subagent` / `invoke_subagent` / `swarm` 等工具去启动 Worker 提前施工、启动 Watchdog 自审，或用隐藏子 Agent 替代自己与 CEO 对接。
-- 草案完成后可运行 `python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-NN --for planner` 自检，随后**立即停下**交 CEO 审阅并由 CEO 亲自运行 `approve`、再另开独立 Worker 会话（Planner 严禁调用 `approve`/`accept`）。
+- 草案完成后可运行 `python scripts/workflow-cli.py task validate tsk-NN --role planner` 自检，随后**立即停下**交 CEO 审阅并由 CEO 亲自运行 `task approve`、再另开独立 Worker 会话（Planner 严禁调用 `approve`/`accept`）。
 - 范围、接口、依赖、配置、风险或 AC 实质变更必须升版 `Plan-v(NN+1).md` 重审；旧版保留但失效。
 
 ## 五、DoD

@@ -12,26 +12,26 @@
 python scripts/workflow-cli.py
 ```
 
-无参数进入极简交互 REPL（支持 `/help`、`/project`、`Tab` 补全及 `/wizard` 引导），也可直接使用子命令。所有装配文件均进入目标项目，不修改用户全局技能目录。
+无参数进入极简交互 REPL（支持 `/help`、`/project`、`Tab` 补全、底栏实时参数含义、`<命令> ?` 参数卡及 `/wizard` 引导），也可直接使用统一两级 `<域> <动作>` 子命令。所有装配文件均进入目标项目，不修改用户全局技能目录。
 
 非交互示例：
 
 ```bash
 # 新通用项目，不生成业务代码
-python scripts/workflow-cli.py create ../my-project \
-  --layers core,generic --name "My Project" --yes
+python scripts/workflow-cli.py project create ../my-project \
+  --layers core,generic --name "My Project" -y
 
 # 新 Python starter
-python scripts/workflow-cli.py create ../my-python \
-  --layers core,generic,python,python-starter --yes
+python scripts/workflow-cli.py project create ../my-python \
+  --layers core,generic,python,python-starter -y
 
 # 现有 Python 项目
-python scripts/workflow-cli.py attach ../existing-python \
-  --layers core,generic,python --yes
+python scripts/workflow-cli.py project attach ../existing-python \
+  --layers core,generic,python -y
 
 # 现有 Unity 项目（新建 Unity 空工程仍由 Unity Hub 完成）
-python scripts/workflow-cli.py attach ../my-game \
-  --layers core,generic,unity2d --yes
+python scripts/workflow-cli.py project attach ../my-game \
+  --layers core,generic,unity2d -y
 ```
 
 ## v5.0 四域物理目录
@@ -52,36 +52,41 @@ scripts/workflow-cli.py            # 统一 CLI（含 scripts/workflow_kit/）
 ## 标准任务工作流（Agent-First 零拷贝）
 
 ```bash
-# 1. 新建任务（自动预填 Base Commit 并登记 ProjectBoard.md）
-python scripts/workflow-cli.py new-task . --title "实现核心模块"
+# 1. 新建任务（自动预填 Base Commit 并登记 ProjectBoard.md；-l L0|L1|L2|L3）
+python scripts/workflow-cli.py task new -t "实现核心模块"
+# 或创建 L2 复杂任务（默认 R2 / AI_WATCHDOG）：
+python scripts/workflow-cli.py task new -l L2 -t "核心引擎重构"
+# 列出当前任务或删除误建任务并清理台账：
+python scripts/workflow-cli.py task list
+python scripts/workflow-cli.py task rm tsk-01 -y
 
 # 2. Planner 直读仓库产出 0+6 章 Plan-v01.md（默认 CONTRACT_ONLY），自检：
-python scripts/workflow-cli.py validate AgentContext/Tasks/tsk-01 --for planner
+python scripts/workflow-cli.py task validate tsk-01 --role planner
 
 # 3. CEO 审批锁定（可选 --watchdog / --no-watchdog 覆盖验证模式）
-python scripts/workflow-cli.py approve AgentContext/Tasks/tsk-01
+python scripts/workflow-cli.py task approve tsk-01
 
 # 4. Worker 严守最小读取白名单施工并产出 4 章 ExecutionReport-A01.md，随后运行 0-Token 机器门禁：
-python scripts/workflow-cli.py verify AgentContext/Tasks/tsk-01
+python scripts/workflow-cli.py task verify tsk-01
 
 # 5. L1（MACHINE_GATE）verify 全绿后由 CEO 直接终审签收（自动刷 ProjectBoard 与 Workflow/Metrics.md）：
 #    L2（AI_WATCHDOG）先唤醒独立 Watchdog 完成 1-2 回合只读语义审计，再执行 accept：
-python scripts/workflow-cli.py accept AgentContext/Tasks/tsk-01 --decision ACCEPT --note "验收通过"
+python scripts/workflow-cli.py task accept tsk-01 -d ACCEPT --note "验收通过"
 ```
 
 > 偶发需要拖拽至网页端 Chat 大脑时，按需导出（自动附带 `AGENTS.md`、角色 `SKILL.md` 与 `Knowledge/`）：
-> `python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-01 --chat --role planner --files src/app/example.py`
+> `python scripts/workflow-cli.py task stage tsk-01 --chat --role planner --files src/app/example.py`
 
 ## 日常运维与升级
 
 ```bash
-python scripts/workflow-cli.py status .
-python scripts/workflow-cli.py doctor .
-python scripts/workflow-cli.py sync . --from <agent-workflow-kit-root> --check --diff
-python scripts/workflow-cli.py sync . --from <agent-workflow-kit-root> --apply
-python scripts/workflow-cli.py reinstall . --from <agent-workflow-kit-root> --backup
-python scripts/workflow-cli.py backup .
-python scripts/workflow-cli.py remove . --keep-context --backup
+python scripts/workflow-cli.py project status .
+python scripts/workflow-cli.py project doctor .
+python scripts/workflow-cli.py project sync . --kit-root <agent-workflow-kit-root> --diff
+python scripts/workflow-cli.py project sync . --kit-root <agent-workflow-kit-root> --apply
+python scripts/workflow-cli.py project reinstall . --kit-root <agent-workflow-kit-root> --backup
+python scripts/workflow-cli.py project backup .
+python scripts/workflow-cli.py project remove . --keep-context --backup
 ```
 
 从 v4.x 升级至 v5.0 请运行 `reinstall --backup` 并查阅 [docs/MigrationV4ToV5.md](docs/MigrationV4ToV5.md)。

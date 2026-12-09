@@ -21,13 +21,18 @@ from pathlib import Path
 try:
     from . import WORKFLOW_VERSION
     from .lockfile import LOCK_PATH, PROFILE_PATH, legacy_context_error
-    from .task_id import TASK_ID_HINT, classify_task_id, legacy_warning
+    from .task_id import TASK_ID_HINT, classify_task_id, legacy_warning, resolve_task_dir_arg
 except ImportError:  # pragma: no cover - direct script execution fallback
     if str(Path(__file__).resolve().parents[1]) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from workflow_kit import WORKFLOW_VERSION
     from workflow_kit.lockfile import LOCK_PATH, PROFILE_PATH, legacy_context_error
-    from workflow_kit.task_id import TASK_ID_HINT, classify_task_id, legacy_warning
+    from workflow_kit.task_id import (
+        TASK_ID_HINT,
+        classify_task_id,
+        legacy_warning,
+        resolve_task_dir_arg,
+    )
 
 ROUND_DIR_PATTERN = re.compile(r"^Round(\d{2})$")
 MANIFEST_ENTRY_RE = re.compile(
@@ -1077,8 +1082,9 @@ def _non_negative_int(value: str) -> int:
 
 
 def add_stage_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Register stage subcommand arguments onto parser."""
-    parser.add_argument("task_dir", help="任务目录，如 AgentContext/Tasks/tsk-01")
+    """Register stage / task stage subcommand arguments onto parser."""
+    parser.add_argument("task_dir", help="任务 ID（如 tsk-01）或任务目录路径")
+    parser.add_argument("-p", "--project", help="可选项目根目录（传入纯 Task ID 时用于定位）")
     parser.add_argument(
         "--chat",
         action="store_true",
@@ -1136,8 +1142,11 @@ def build_parser() -> argparse.ArgumentParser:
 def run_stage_args(args: argparse.Namespace) -> int:
     """Execute stage command from parsed argparse namespace."""
     try:
+        resolved_task_arg = str(
+            resolve_task_dir_arg(args.task_dir, project=getattr(args, "project", None))
+        )
         result, warnings = stage(
-            args.task_dir,
+            resolved_task_arg,
             chat=bool(args.chat),
             role=args.role,
             advisors=list(args.advisors or []),

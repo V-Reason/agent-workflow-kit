@@ -162,6 +162,8 @@ def doctor_project(project_root: Path) -> dict[str, Any]:
         "AgentContext/Tasks/Templates/Plan-v01.md",
         "scripts/workflow-cli.py",
         "scripts/workflow_kit/stage_context.py",
+        "scripts/workflow_kit/task_delete.py",
+        "scripts/workflow_kit/task_new.py",
         "scripts/workflow_kit/validate_handover.py",
         "scripts/workflow_kit/verify.py",
     ]

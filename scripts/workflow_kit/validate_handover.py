@@ -18,7 +18,14 @@ from typing import Callable
 try:
     from . import WORKFLOW_VERSION
     from .lockfile import LOCK_PATH, PROFILE_PATH, legacy_context_error
-    from .task_id import TASK_ID_HINT, classify_task_id, legacy_warning, task_id_in_text
+    from .task_id import (
+        TASK_ID_HINT,
+        classify_task_id,
+        legacy_warning,
+        resolve_l0_flag,
+        resolve_task_dir_arg,
+        task_id_in_text,
+    )
 except ImportError:  # pragma: no cover - direct script execution fallback
     if str(Path(__file__).resolve().parents[1]) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -28,6 +35,8 @@ except ImportError:  # pragma: no cover - direct script execution fallback
         TASK_ID_HINT,
         classify_task_id,
         legacy_warning,
+        resolve_l0_flag,
+        resolve_task_dir_arg,
         task_id_in_text,
     )
 
@@ -2397,16 +2406,24 @@ def list_required(mode: str, l0: bool = False) -> str:
 
 
 def add_validate_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Register validate subcommand arguments onto parser."""
-    parser.add_argument("task_dir", nargs="?", help="任务目录，如 AgentContext/Tasks/tsk-01")
+    """Register validate / task validate subcommand arguments onto parser."""
+    parser.add_argument("task_dir", nargs="?", help="任务 ID（如 tsk-01）或任务目录路径")
+    parser.add_argument("-p", "--project", help="可选项目根目录（传入纯 Task ID 时用于定位）")
     parser.add_argument(
+        "--role",
         "--for",
         dest="mode",
         default="worker",
-        metavar="MODE",
-        help="planner|worker|watchdog|archive（默认 worker）",
+        metavar="ROLE",
+        help="planner|worker|watchdog|archive（默认 worker；兼容 --for）",
     )
-    parser.add_argument("--l0", action="store_true", help="L0 快速通道")
+    parser.add_argument(
+        "-l",
+        "--level",
+        dest="level",
+        help="任务等级 L0|L1|L2|L3（L0 启用快速通道规则）",
+    )
+    parser.add_argument("--l0", action="store_true", help="L0 快速通道（兼容旧别名）")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     parser.add_argument("--list", action="store_true", help="列出必查件")
     return parser
@@ -2431,14 +2448,20 @@ def run_validate_args(
 
     if args.mode not in MODES:
         hint = LEGACY_MODE_HINTS.get(args.mode)
-        migration = f"；请改用 --for {hint}" if hint else ""
+        migration = f"；请改用 --role {hint}" if hint else ""
         fail(f"{WORKFLOW_VERSION} 模式仅支持 {'/'.join(MODES)}，收到 {args.mode}{migration}")
+    l0 = resolve_l0_flag(
+        bool(args.l0),
+        getattr(args, "level", None),
+        error_fn=fail,
+    )
     if args.list:
-        print(list_required(args.mode, args.l0))
+        print(list_required(args.mode, l0))
         return 0
     if not args.task_dir:
-        fail("请提供任务目录，或使用 --list")
-    report = validate(Path(args.task_dir), args.mode, args.l0)
+        fail("请提供任务 ID（如 tsk-01）或任务目录，或使用 --list")
+    resolved_task = resolve_task_dir_arg(args.task_dir, project=getattr(args, "project", None))
+    report = validate(resolved_task, args.mode, l0)
     print(report.to_json() if args.json else report.render())
     return 0 if report.ok else 1
 

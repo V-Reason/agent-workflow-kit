@@ -9,13 +9,13 @@ description: v5.0 按需项目秘书（Agent 模式）。仅在模糊需求澄�
 
 ## 一、按需唤醒时机（取消强制过路卡口）
 
-常规单点明确需求由 CEO 运行 `workflow-cli.py new-task` 后直连 Planner；机械看板与指标记账由 CLI（`new-task / approve / verify / accept`）自动完成。仅在以下三种场景唤醒本角色：
+常规单点明确需求由 CEO 运行 `workflow-cli.py task new` 后直连 Planner；机械看板与指标记账由 CLI（`task new / approve / verify / accept`）自动完成。仅在以下三种场景唤醒本角色：
 
 1. **模糊想法澄清与路线拆解**：将跨阶段或含糊想法收敛为清晰边界，每次最多向 CEO 提 **1 个**具体问题（优先给 2–3 个互斥选项），落盘 ≤ 40 行的 `TaskBrief.md`。
 2. **网页端 Chat 按需导出**：用户偶发需拖入网页端大脑时，运行：
    ```bash
-   python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-NN --chat --role planner [--files ...]
-   python scripts/workflow-cli.py stage AgentContext/Tasks/tsk-NN --append --reason "<具体未知项>" --files ...
+   python scripts/workflow-cli.py task stage tsk-NN --chat --role planner [--files ...]
+   python scripts/workflow-cli.py task stage tsk-NN --append --reason "<具体未知项>" --files ...
    ```
    禁止为本地 Agent 模式生成无用的 `FeedDrop/` 副本。
 3. **验收后静态知识同步（废除 `ContextUpdateProposal.md`）**：仅当已 `ACCEPT` 任务真实改变了模块、架构、依赖、门禁命令、ADR 或已知缺陷时唤醒；内部实现微调零写入。

@@ -15,10 +15,10 @@
 - `AgentContext/ProjectBoard.md`：唯一动态台账（`Attention Queue` + `Ticket Index`，由 CLI 自动维护）。
 - `AgentContext/Workflow/`：`WorkflowProfile.toml`、`WorkflowLock.toml`、`RoleModelPolicy.md`、`Metrics.md`。
 - `AgentContext/Knowledge/`：6 静态文档（`Architecture`、`ModuleMap`、`BuildAndTest`、`Dependencies`、`DecisionLog`、`KnownIssues`）；严禁写入任务进度。
-- `AgentContext/Tasks/`：`Templates/` 与 `tsk-NN/` 事务凭证；默认不生成 `FeedDrop/`，网页端按需 `stage --chat`。
+- `AgentContext/Tasks/`：`Templates/` 与 `tsk-NN/` 事务凭证；默认不生成 `FeedDrop/`，网页端按需 `task stage --chat`。
 
 ## 角色读取边界与双层门禁
 
 - **技能**：位于 `.agents/skills/`（7 个正交技能）；Worker 施工期独载 `worker-engine`，**禁读** `Workflow/*`、`Knowledge/DecisionLog.md`、`ProjectBoard.md` 及其他历史 `Tasks/*`。
-- **流程**：`new-task` → Planner（`0+6` Plan，默认 `CONTRACT_ONLY`）→ CEO `approve` → Worker（`A01–A03`，4 章报告只引 `AC-ID`）→ CLI `verify`（0-Token 实跑门禁 + Diff 审计）→ L2 按需独立 Watchdog 语义审计 → CEO `accept`（自动刷看板与 Metrics）。
-- **核心命令**：`new-task` / `validate --for planner|worker|watchdog|archive` / `approve [--watchdog|--no-watchdog]` / `verify` / `accept` / `stage --chat` / `doctor`。
+- **流程**：`task new` → Planner（`0+6` Plan，默认 `CONTRACT_ONLY`）→ CEO `task approve` → Worker（`A01–A03`，4 章报告只引 `AC-ID`）→ CLI `task verify`（0-Token 实跑门禁 + Diff 审计）→ L2 按需独立 Watchdog 语义审计 → CEO `task accept`（自动刷看板与 Metrics）。
+- **核心命令（支持短 ID `tsk-NN`；详参 `--help`）**：`task new [-l L0..L3] [-t]` / `task rm` / `task list` / `task validate --role planner|worker|watchdog|archive` / `task approve [--watchdog|--no-watchdog]` / `task verify` / `task accept -d` / `task stage --chat` / `project doctor`。

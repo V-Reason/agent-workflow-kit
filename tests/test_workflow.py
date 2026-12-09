@@ -1268,30 +1268,48 @@ class WorkflowReplTests(unittest.TestCase):
 
         root_cmds = [text for text, _, _ in completion_candidates("/")]
         self.assertIn("/help", root_cmds)
-        self.assertIn("/stage", root_cmds)
-        self.assertIn("/validate", root_cmds)
+        self.assertIn("/project", root_cmds)
+        self.assertIn("/task", root_cmds)
+        self.assertIn("/profile", root_cmds)
+        self.assertNotIn("/delete-task", root_cmds)
+
+        task_actions = [text for text, _, _ in completion_candidates("/task ")]
+        for expected_action in ("list", "new", "rm", "stage", "validate", "approve", "verify", "accept"):
+            self.assertIn(expected_action, task_actions)
+
+        new_task_levels = [text for text, _, _ in completion_candidates("/task new --level ")]
+        self.assertEqual(new_task_levels, ["L0", "L1", "L2", "L3"])
+        self.assertEqual(
+            [text for text, _, _ in completion_candidates("/new-task --level ")],
+            ["L0", "L1", "L2", "L3"],
+        )
 
         prefix_cmds = [text for text, _, _ in completion_candidates("/sta")]
-        self.assertEqual(prefix_cmds, ["/stage", "/status"])
+        self.assertEqual(prefix_cmds, ["/status"])
 
-        create_flags = [text for text, _, _ in completion_candidates("/create --no-")]
-        self.assertIn("--no-git-track-workflow", create_flags)
+        create_flags = [text for text, _, _ in completion_candidates("/project create --no-")]
+        self.assertIn("--no-git-track", create_flags)
         self.assertIn("--no-git-lfs", create_flags)
-        lfs_flags = [text for text, _, _ in completion_candidates("/attach --git-")]
+        lfs_flags = [text for text, _, _ in completion_candidates("/project attach --git-")]
         self.assertIn("--git-lfs", lfs_flags)
 
-        layer_vals = [text for text, _, _ in completion_candidates("/create --layers core,py")]
+        layer_vals = [text for text, _, _ in completion_candidates("/project create --layers core,py")]
         self.assertEqual(layer_vals, ["python", "python-starter"])
 
-        val_modes = [text for text, _, _ in completion_candidates("/validate --for w")]
+        val_modes = [text for text, _, _ in completion_candidates("/task validate --role w")]
         self.assertEqual(val_modes, ["worker", "watchdog"])
+        self.assertEqual(
+            [text for text, _, _ in completion_candidates("/validate --for w")],
+            ["worker", "watchdog"],
+        )
 
         with tempfile.TemporaryDirectory() as temp:
             proj = Path(temp)
             (proj / "AgentContext" / "Tasks" / "tsk-42").mkdir(parents=True)
             task_paths = [
-                text for text, _, _ in completion_candidates("/stage ", base_dir=proj)
+                text for text, _, _ in completion_candidates("/task stage ", base_dir=proj)
             ]
+            self.assertIn("tsk-42", task_paths)
             self.assertIn("AgentContext/Tasks/tsk-42/", task_paths)
 
     def test_completion_never_swallows_command_prefix(self) -> None:
@@ -1311,6 +1329,7 @@ class WorkflowReplTests(unittest.TestCase):
                 ("/approve ", "/approve "),
                 ("/verify ", "/verify "),
                 ("/accept ", "/accept "),
+                ("/delete-task ", "/delete-task "),
                 ("/validate AgentContext/Ta", "/validate "),
                 ("/validate --for ", "/validate --for "),
                 ("/accept --decision ", "/accept --decision "),
@@ -1336,6 +1355,107 @@ class WorkflowReplTests(unittest.TestCase):
                 text for text, _, _ in completion_candidates("/accept --decision ", base_dir=proj)
             ]
             self.assertEqual(dec_vals, ["ACCEPT", "ACCEPT_WITH_FOLLOW_UP", "REJECT"])
+
+    def test_unified_grammar_parameter_hints_and_short_task_id_resolution(self) -> None:
+        scripts_dir = str(_ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from workflow_kit.command_specs import COMMAND_SPECS, format_toolbar_hint
+
+        # 1. Every registered command has summary and at least one example.
+        self.assertTrue(COMMAND_SPECS)
+        for spec in COMMAND_SPECS:
+            self.assertTrue(spec.summary, spec.canonical_name)
+            self.assertTrue(spec.examples, spec.canonical_name)
+
+        # 2. Live toolbar hint shows contextual enum choices and usage summaries.
+        toolbar_decision = format_toolbar_hint("/task accept tsk-01 --decision ")
+        self.assertIn("ACCEPT_WITH_FOLLOW_UP", toolbar_decision)
+        self.assertIn("--decision", toolbar_decision)
+        toolbar_cmd = format_toolbar_hint("/task approve ")
+        self.assertIn("task approve", toolbar_cmd)
+        self.assertIn("[?详表]", toolbar_cmd)
+
+        # 3. `--help` and missing-arg error output include Chinese parameter meaning cards.
+        help_res = _run("task", "accept", "--help")
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("位置参数:", help_res.stdout)
+        self.assertIn("ACCEPT_WITH_FOLLOW_UP", help_res.stdout)
+        self.assertIn("常用示例:", help_res.stdout)
+
+        err_res = _run("task", "accept")
+        self.assertNotEqual(err_res.returncode, 0)
+        self.assertIn("task accept", err_res.stderr)
+        self.assertIn("CEO 终审签收结论", err_res.stderr)
+
+        # 4. End-to-end two-tier project + task workflow using short task ID (`tsk-01`).
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "canon-proj"
+            created = _run(
+                "project",
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "-n",
+                "--json",
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            created_real = _run(
+                "project",
+                "create",
+                str(project),
+                "--layers",
+                "core,generic",
+                "-y",
+                "--json",
+            )
+            self.assertEqual(created_real.returncode, 0, created_real.stdout + created_real.stderr)
+
+            t_new = _run("task", "new", str(project), "-l", "L2", "-t", "Unified Spec Task", "--json")
+            self.assertEqual(t_new.returncode, 0, t_new.stdout + t_new.stderr)
+            self.assertEqual(json.loads(t_new.stdout)["task_id"], "tsk-01")
+
+            t_list = _run("task", "list", str(project), "--json")
+            self.assertEqual(t_list.returncode, 0, t_list.stdout + t_list.stderr)
+            list_payload = json.loads(t_list.stdout)
+            self.assertEqual(list_payload["count"], 1)
+            self.assertEqual(list_payload["tasks"][0]["task_id"], "tsk-01")
+
+            t_list_req = _run("task", "validate", "--list", "--role", "planner")
+            self.assertEqual(t_list_req.returncode, 0, t_list_req.stdout + t_list_req.stderr)
+            self.assertIn("Plan-vNN.md", t_list_req.stdout)
+
+            t_val = _run("task", "validate", "tsk-01", "-p", str(project), "--role", "planner", "--json")
+            val_payload = json.loads(t_val.stdout)
+            self.assertEqual(val_payload["mode"], "planner")
+            self.assertTrue(val_payload["task_dir"].endswith("tsk-01"))
+            self.assertTrue(
+                any(c["item"] == "1. TaskBrief.md" and c["status"] == "PASS" for c in val_payload["checks"])
+            )
+
+            t_stage = _run("task", "stage", "tsk-01", "-p", str(project), "--chat", "--role", "planner", "--json")
+            self.assertEqual(t_stage.returncode, 0, t_stage.stdout + t_stage.stderr)
+            self.assertTrue((project / "AgentContext" / "Tasks" / "tsk-01" / "FeedDrop" / "L1-Architecture.md").is_file())
+
+            # REPL `/help task accept`, `/task approve ?`, `/task list`, and `/task rm tsk-01 -y`
+            repl_res = _run(
+                stdin=(
+                    f"/project {project}\n"
+                    "/help task accept\n"
+                    "/task approve ?\n"
+                    "/task list\n"
+                    "/task rm tsk-01 -y\n"
+                    "/quit\n"
+                )
+            )
+            self.assertEqual(repl_res.returncode, 0, repl_res.stdout + repl_res.stderr)
+            self.assertIn("CEO 终审签收结论", repl_res.stdout)
+            self.assertIn("临时覆盖验证模式：开启 L2 独立 Watchdog", repl_res.stdout)
+            self.assertIn("L2/R2", repl_res.stdout)
+            self.assertIn("[PLANNING", repl_res.stdout)
+            self.assertIn("Unified Spec Task", repl_res.stdout)
+            self.assertIn("已删除任务：tsk-01", repl_res.stdout)
 
     def test_sync_upgrades_legacy_v40_scripts_to_workflow_cli(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -1754,16 +1874,18 @@ class WorkflowLifecycleTests(unittest.TestCase):
         from workflow_kit.repl import completion_candidates
 
         root_cmds = [text for text, _, _ in completion_candidates("/")]
-        self.assertIn("/reinstall", root_cmds)
-        self.assertIn("/backup", root_cmds)
-        self.assertIn("/remove", root_cmds)
+        self.assertIn("/project", root_cmds)
+        project_actions = [text for text, _, _ in completion_candidates("/project ")]
+        self.assertIn("reinstall", project_actions)
+        self.assertIn("backup", project_actions)
+        self.assertIn("remove", project_actions)
         self.assertEqual(
-            [text for text, _, _ in completion_candidates("/reinstall --layers core,py")],
+            [text for text, _, _ in completion_candidates("/project reinstall --layers core,py")],
             ["python", "python-starter"],
         )
         self.assertIn(
             "--keep-context",
-            [text for text, _, _ in completion_candidates("/remove --")],
+            [text for text, _, _ in completion_candidates("/project remove --")],
         )
 
         with tempfile.TemporaryDirectory() as temp:

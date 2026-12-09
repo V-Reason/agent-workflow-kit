@@ -1,4 +1,4 @@
-"""Minimal interactive REPL with completion hints and stdlib fallback."""
+"""Interactive REPL with unified domain/action completion, live parameter toolbar, and stdlib fallback."""
 
 from __future__ import annotations
 
@@ -9,214 +9,82 @@ from pathlib import Path
 from typing import Callable
 
 from . import KIT_VERSION
+from .command_specs import (
+    COMMAND_SPEC_MAP,
+    DOMAIN_ACTION_MAP,
+    DOMAIN_SUMMARIES,
+    LEGACY_TO_CANONICAL,
+    OptionSpec,
+    find_command_spec,
+    find_option_spec,
+    format_toolbar_hint,
+    render_command_card,
+    resolve_tokens_to_spec,
+)
 from .commands import COMMANDS, COMMAND_MAP, render_help
 from .lockfile import PROFILE_PATH
+from .task_id import list_project_tasks
 from .ui import SYMBOLS, Palette, strip_ansi
 
-_COMMAND_FLAGS: dict[str, tuple[tuple[str, str], ...]] = {
-    "create": (
-        ("--layers", "指定装配层"),
-        ("--name", "项目名称"),
-        ("--variable", "模板变量 key=value"),
-        ("--dry-run", "仅预览不写入"),
-        ("--yes", "跳过确认直接写入"),
-        ("--git-init", "初始化 Git"),
-        ("--install-python-deps", "运行 uv sync"),
-        ("--no-git-track-workflow", "Git 忽略工作流文件"),
-        ("--git-track-workflow", "Git 追踪工作流文件"),
-        ("--git-lfs", "为 Unity 资产启用 Git LFS"),
-        ("--no-git-lfs", "关闭 Unity Git LFS"),
-        ("--accept-protected", "允许受保护配置合并"),
-        ("--json", "输出 JSON"),
-    ),
-    "attach": (
-        ("--layers", "指定装配层"),
-        ("--add-layers", "增量追加非 starter 层"),
-        ("--name", "项目名称"),
-        ("--variable", "模板变量 key=value"),
-        ("--dry-run", "仅预览不写入"),
-        ("--yes", "跳过确认直接写入"),
-        ("--allow-dirty", "允许脏工作区"),
-        ("--accept-protected", "允许受保护配置合并"),
-        ("--no-git-track-workflow", "Git 忽略工作流文件"),
-        ("--git-track-workflow", "Git 追踪工作流文件"),
-        ("--git-lfs", "为 Unity 资产启用 Git LFS"),
-        ("--no-git-lfs", "关闭 Unity Git LFS"),
-        ("--json", "输出 JSON"),
-    ),
-    "sync": (
-        ("--check", "仅检查不写入"),
-        ("--apply", "应用安全更新"),
-        ("--diff", "预览文本差异"),
-        ("--update-seeded", "更新未修改的 SEEDED 模板"),
-        ("--from", "指定 kit 根目录"),
-        ("--allow-dirty", "允许脏工作区"),
-        ("--accept-protected", "允许受保护配置合并"),
-        ("--json", "输出 JSON"),
-    ),
-    "reinstall": (
-        ("--layers", "覆盖层组合"),
-        ("--name", "项目名"),
-        ("--with-seeded", "覆盖核心 SEEDED 模板"),
-        ("--backup", "重装前先备份"),
-        ("--backup-to", "备份输出路径"),
-        ("--from", "指定 kit 根目录"),
-        ("--git-track", "让 Git 追踪工作流文件"),
-        ("--no-git-track", "不让 Git 追踪工作流文件"),
-        ("--git-lfs", "启用 Unity Git LFS"),
-        ("--no-git-lfs", "不启用 Unity Git LFS"),
-        ("--dry-run", "只预演不写入"),
-        ("--allow-dirty", "允许脏工作区"),
-        ("--yes", "跳过确认直接执行"),
-        ("--json", "输出 JSON"),
-    ),
-    "backup": (
-        ("--to", "备份输出 zip 或目录"),
-        ("--dry-run", "只预览不写入"),
-        ("--json", "输出 JSON"),
-    ),
-    "remove": (
-        ("--keep-context", "保留任务台账与上下文文档"),
-        ("--backup", "删除前先备份"),
-        ("--backup-to", "备份输出路径"),
-        ("--dry-run", "只预览不删除"),
-        ("--allow-dirty", "允许脏工作区"),
-        ("--yes", "跳过确认直接执行"),
-        ("--json", "输出 JSON"),
-    ),
-    "status": (("--json", "输出 JSON"),),
-    "doctor": (("--json", "输出 JSON"),),
-    "profile": (
-        ("--profile-root", "外部 profile 目录"),
-        ("--id", "新 profile ID"),
-        ("--json", "输出 JSON"),
-    ),
-    "stage": (
-        ("--chat", "导出网页端 Chat 投喂包（必传）"),
-        ("--role", "目标角色 planner|secretary|worker|watchdog"),
-        ("--advisors", "叠加顾问技能"),
-        ("--files", "加入 L3 源文件"),
-        ("--from-list", "从文件清单读取路径"),
-        ("--append", "追加 NeedFiles 补料轮"),
-        ("--reason", "记录本轮未知项"),
-        ("--no-chat-safe", "保留冷门后缀"),
-        ("--git-diff", "近期 Git log 条数"),
-        ("--budget-limit", "Token 警告阈值"),
-        ("--json", "输出 JSON"),
-    ),
-    "validate": (
-        ("--for", "模式 planner|worker|watchdog|archive"),
-        ("--l0", "L0 快速通道"),
-        ("--list", "列出必查件"),
-        ("--json", "输出 JSON"),
-    ),
-    "new-task": (
-        ("--title", "任务标题/目标摘要"),
-        ("--l0", "创建 L0 mini 简报"),
-        ("--json", "输出 JSON"),
-    ),
-    "approve": (
-        ("--plan", "指定 Plan 版本（必须最新）"),
-        ("--conditions", "附加审批约束"),
-        ("--approver", "指定批准人"),
-        ("--watchdog", "强制开启 L2 独立 Watchdog（AI_WATCHDOG）"),
-        ("--no-watchdog", "免独立 Watchdog，仅机器门禁（MACHINE_GATE）"),
-        ("--force", "覆盖已有 ApprovalRecord"),
-        ("--yes", "跳过交互确认"),
-        ("--json", "输出 JSON"),
-    ),
-    "verify": (
-        ("--l0", "L0 快速通道"),
-        ("--timeout", "单条命令超时秒数"),
-        ("--dry-run", "仅解析不执行"),
-        ("--json", "输出 JSON"),
-    ),
-    "accept": (
-        ("--decision", "ACCEPT|ACCEPT_WITH_FOLLOW_UP|REJECT"),
-        ("--note", "验收备注或后续动作"),
-        ("--ac", "覆盖 CEO 执行项结果"),
-        ("--l0", "L0 快速通道"),
-        ("--force", "覆盖已有决定"),
-        ("--yes", "跳过交互确认"),
-        ("--json", "输出 JSON"),
-    ),
-}
-
-_ACCEPT_DECISIONS: tuple[tuple[str, str], ...] = (
-    ("ACCEPT", "验收通过"),
-    ("ACCEPT_WITH_FOLLOW_UP", "附后续任务通过"),
-    ("REJECT", "驳回重做"),
-)
-
-_VALIDATE_MODES: tuple[tuple[str, str], ...] = (
-    ("planner", "规划阶段检查"),
-    ("worker", "施工阶段检查"),
-    ("watchdog", "门禁验收检查"),
-    ("archive", "归档完整检查"),
-)
-
 BUILTIN_LAYERS: tuple[tuple[str, str], ...] = (
-    ("core", "工作流底座与技能"),
-    ("generic", "通用项目骨架"),
-    ("python", "Python 规范与门禁"),
-    ("python-starter", "Python 四层 starter"),
-    ("unity2d", "Unity 2D 规则与审计"),
-    ("unity2d-starter", "Unity 空项目 starter"),
+    ("core", "通用工作流治理内核"),
+    ("generic", "通用代码仓规则"),
+    ("python", "Python 项目规则"),
+    ("python-starter", "Python 示例项目（仅 create）"),
+    ("unity2d", "Unity 2D 规则"),
+    ("unity2d-starter", "Unity 2D 引导工程（仅 create）"),
 )
-
 _BUILTIN_LAYERS = BUILTIN_LAYERS
 
-_PROFILE_SUBCOMMANDS: tuple[tuple[str, str], ...] = (
-    ("list", "列出可用 profile"),
-    ("validate", "校验 profile 目录"),
-    ("init", "初始化自定义 profile"),
-)
+_PROJECT_ACTIONS = {s.action for s in DOMAIN_ACTION_MAP["project"]}
+_WIZARD_ACTIONS = {"create", "attach", "sync", "reinstall", "backup", "remove"}
 
 
 def _split_command_line(text: str) -> list[str]:
-    """Split REPL command input while preserving Windows backslashes."""
-    if os.name == "nt":
-        raw_tokens = shlex.split(text, posix=False)
-        cleaned: list[str] = []
-        for token in raw_tokens:
-            if len(token) >= 2 and (
-                (token.startswith('"') and token.endswith('"'))
-                or (token.startswith("'") and token.endswith("'"))
-            ):
-                cleaned.append(token[1:-1])
-            else:
-                cleaned.append(token)
-        return cleaned
-    return shlex.split(text, posix=True)
+    if os.name != "nt":
+        return shlex.split(text)
+    tokens = shlex.split(text, posix=False)
+    cleaned: list[str] = []
+    for token in tokens:
+        if len(token) >= 2 and token[0] == token[-1] and token[0] in {"'", '"'}:
+            cleaned.append(token[1:-1])
+        else:
+            cleaned.append(token)
+    return cleaned
+
+
+def _split_partial_path(raw: str) -> tuple[str, str, str]:
+    quote = ""
+    if raw.startswith(('"', "'")):
+        quote = raw[0]
+        raw = raw[1:]
+    slash_idx = max(raw.rfind("/"), raw.rfind("\\"))
+    if slash_idx >= 0:
+        return quote, raw[: slash_idx + 1], raw[slash_idx + 1 :]
+    return quote, "", raw
 
 
 def _path_candidates(
-    partial: str,
+    current: str,
     base_dir: Path,
     *,
     dirs_only: bool = False,
 ) -> list[tuple[str, int, str]]:
-    """Suggest local files or directories relative to base_dir."""
-    quote = ""
-    raw_partial = partial
-    if raw_partial.startswith(('"', "'")):
-        quote = raw_partial[0]
-        raw_partial = raw_partial[1:]
-    normalized = raw_partial.replace("\\", "/")
-    if "/" in normalized:
-        parent_str, prefix = normalized.rsplit("/", 1)
-        search_dir = (base_dir / parent_str) if parent_str else base_dir
-        head_prefix = parent_str + "/"
+    quote, head_prefix, prefix = _split_partial_path(current)
+    start = -len(current) if current else 0
+
+    if not head_prefix:
+        directory = base_dir
     else:
-        prefix = normalized
-        search_dir = base_dir
-        head_prefix = ""
-    if not search_dir.is_dir():
+        raw_dir = Path(head_prefix).expanduser()
+        directory = raw_dir if raw_dir.is_absolute() else (base_dir / raw_dir)
+
+    if not directory.is_dir():
         return []
-    start = -len(partial) if partial else 0
+
     results: list[tuple[str, int, str]] = []
     try:
-        entries = sorted(search_dir.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+        entries = sorted(directory.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
     except OSError:
         return []
     for entry in entries:
@@ -235,11 +103,41 @@ def _path_candidates(
     return results
 
 
+def _task_id_candidates(current: str, base_dir: Path) -> list[tuple[str, int, str]]:
+    start = -len(current) if current else 0
+    tasks = list_project_tasks(base_dir)
+    matches: list[tuple[str, int, str]] = []
+    for item in tasks:
+        tid = item["task_id"]
+        if not current or tid.lower().startswith(current.lower()):
+            meta = f"[{item['level']}/{item['status']}] {item['title']}"
+            matches.append((tid, start, meta))
+    return matches
+
+
+def _option_flag_candidates(
+    options: tuple[OptionSpec, ...],
+    current: str,
+    start: int,
+) -> list[tuple[str, int, str]]:
+    results: list[tuple[str, int, str]] = []
+    seen: set[str] = set()
+    for opt in options:
+        for flag in opt.flags:
+            if flag in seen:
+                continue
+            if flag.startswith(current.lower()):
+                seen.add(flag)
+                tag = "[必填] " if opt.required else ""
+                results.append((flag, start, f"{tag}{opt.summary}"))
+    return results
+
+
 def completion_candidates(
     text: str,
     *,
     base_dir: Path | None = None,
-    layer_ids: tuple[tuple[str, str], ...] = _BUILTIN_LAYERS,
+    layer_ids: tuple[tuple[str, str], ...] = BUILTIN_LAYERS,
 ) -> list[tuple[str, int, str]]:
     """Return (text, start_position, description) tuples for interactive completion."""
     working_dir = (base_dir or Path.cwd()).resolve()
@@ -248,6 +146,7 @@ def completion_candidates(
     if leading_ws > 0 and not stripped:
         return []
 
+    # 1. Root command completion (`/`)
     if " " not in stripped:
         has_slash = stripped.startswith("/")
         prefix = stripped[1:].lower() if has_slash else stripped.lower()
@@ -258,109 +157,141 @@ def completion_candidates(
                 matches.append((f"/{command.name}", start, command.description))
             for alias in command.aliases:
                 if alias.startswith(prefix) and not alias.startswith("?"):
-                    matches.append(
-                        (f"/{alias}", start, f"别名 → /{command.name}")
-                    )
+                    matches.append((f"/{alias}", start, f"别名 → /{command.name}"))
         return matches
 
-    raw_cmd, _, rest = stripped.partition(" ")
-    cmd_key = raw_cmd[1:].lower() if raw_cmd.startswith("/") else raw_cmd.lower()
-    command = COMMAND_MAP.get(cmd_key)
-    cmd_name = command.name if command is not None else cmd_key
+    trailing_space = text.endswith(" ")
+    tokens = stripped.split()
+    head = tokens[0].lstrip("/").lower()
 
-    trailing_space = rest.endswith(" ")
-    tokens = rest.split()
+    # 2. `/help <domain> [action]` completion
+    if head == "help":
+        sub_tokens = tokens[1:]
+        cur = "" if trailing_space else (sub_tokens[-1] if sub_tokens else "")
+        start = -len(cur) if cur else 0
+        if len(sub_tokens) == 0 or (len(sub_tokens) == 1 and not trailing_space):
+            out: list[tuple[str, int, str]] = []
+            for dom, desc in DOMAIN_SUMMARIES.items():
+                if dom.startswith(cur.lower()):
+                    out.append((dom, start, desc))
+            return out
+        dom = sub_tokens[0].lower()
+        if dom in DOMAIN_ACTION_MAP and (len(sub_tokens) == 1 or (len(sub_tokens) == 2 and not trailing_space)):
+            return [
+                (spec.action, start, spec.summary)
+                for spec in DOMAIN_ACTION_MAP[dom]
+                if spec.action.startswith(cur.lower())
+            ]
+        return []
+
+    # 3. Domain subcommand completion (`project <action>`, `task <action>`, `profile <action>`)
+    if head in DOMAIN_SUMMARIES:
+        if len(tokens) == 1 or (len(tokens) == 2 and not trailing_space):
+            cur = "" if trailing_space else tokens[1]
+            start = -len(cur) if cur else 0
+            if cur.startswith((".", "/", "\\", "~")) or os.sep in cur:
+                if head == "project":
+                    return _path_candidates(cur, working_dir, dirs_only=True)
+                return []
+            action_cands = [
+                (spec.action, start, spec.summary)
+                for spec in DOMAIN_ACTION_MAP[head]
+                if spec.action.startswith(cur.lower())
+            ]
+            if head == "project" and (not cur or not action_cands):
+                dir_cands = _path_candidates(cur, working_dir, dirs_only=True)
+                return [*action_cands, *dir_cands]
+            return action_cands
+
+    spec, _, rest = resolve_tokens_to_spec(tokens)
+    if spec is None:
+        if head == "project":
+            cur = "" if trailing_space else (tokens[-1] if len(tokens) > 1 else "")
+            return _path_candidates(cur, working_dir, dirs_only=True)
+        return []
+
     if trailing_space:
         current = ""
-        prev = tokens[-1] if tokens else ""
+        prev = rest[-1] if rest else ""
     else:
-        current = tokens[-1] if tokens else ""
-        prev = tokens[-2] if len(tokens) >= 2 else ""
+        current = rest[-1] if rest else ""
+        prev = rest[-2] if len(rest) >= 2 else ""
 
     start = -len(current) if current else 0
 
-    if prev == "--for" and cmd_name == "validate":
-        return [
-            (mode, start, desc)
-            for mode, desc in _VALIDATE_MODES
-            if mode.startswith(current.lower())
-        ]
-
-    if prev == "--decision" and cmd_name == "accept":
-        return [
-            (decision, start, desc)
-            for decision, desc in _ACCEPT_DECISIONS
-            if decision.lower().startswith(current.lower())
-        ]
-
-    if prev in {"--layers", "--add-layers"} and cmd_name in {"create", "attach", "reinstall"}:
-        if "," in current:
-            head, tail = current.rsplit(",", 1)
-            used = set(head.split(","))
-            tail_start = -len(tail) if tail else 0
-            return [
-                (layer_id, tail_start, desc)
-                for layer_id, desc in layer_ids
-                if layer_id not in used and layer_id.startswith(tail.lower())
-            ]
-        return [
-            (layer_id, start, desc)
-            for layer_id, desc in layer_ids
-            if layer_id.startswith(current.lower())
-        ]
-
-    if cmd_name == "profile" and (len(tokens) == 0 or (len(tokens) == 1 and not trailing_space)):
-        if not current.startswith("-"):
-            return [
-                (sub, start, desc)
-                for sub, desc in _PROFILE_SUBCOMMANDS
-                if sub.startswith(current.lower())
-            ]
-
-    if current.startswith("-"):
-        flags = _COMMAND_FLAGS.get(cmd_name, ())
-        return [
-            (flag, start, desc)
-            for flag, desc in flags
-            if flag.startswith(current.lower())
-        ]
-
-    if cmd_name in {"stage", "validate", "approve", "verify", "accept"}:
-        tasks_dir = working_dir / "AgentContext" / "Tasks"
-        if not current and tasks_dir.is_dir():
-            # Empty current token: pure insertion (start_position=0) so command prefix stays intact.
-            task_matches = [
-                (cand, 0, meta)
-                for cand, _start, meta in _path_candidates(
-                    "AgentContext/Tasks/", working_dir, dirs_only=True
+    # 4. Option value completion (choices, layers, paths)
+    if prev.startswith("-"):
+        opt = find_option_spec(spec, prev)
+        if opt is not None and opt.takes_value:
+            if opt.value_kind == "layers":
+                if "," in current:
+                    head_layer, tail = current.rsplit(",", 1)
+                    used = set(head_layer.split(","))
+                    tail_start = -len(tail) if tail else 0
+                    return [
+                        (layer_id, tail_start, desc)
+                        for layer_id, desc in layer_ids
+                        if layer_id not in used and layer_id.startswith(tail.lower())
+                    ]
+                return [
+                    (layer_id, start, desc)
+                    for layer_id, desc in layer_ids
+                    if layer_id.startswith(current.lower())
+                ]
+            if opt.choices:
+                return [
+                    (c.value, start, c.summary)
+                    for c in opt.choices
+                    if c.value.lower().startswith(current.lower())
+                ]
+            if opt.value_kind in {"dir", "path"}:
+                return _path_candidates(
+                    current,
+                    working_dir,
+                    dirs_only=(opt.value_kind == "dir"),
                 )
-            ]
-            if task_matches:
-                return task_matches
-        return _path_candidates(current, working_dir, dirs_only=(prev not in {"--files", "--from-list"}))
+            return []
 
-    if prev in {"--from", "--to", "--backup-to"}:
-        return _path_candidates(current, working_dir, dirs_only=(prev == "--from"))
+    # 5. Option flag completion (`-` / `--`)
+    if current.startswith("-"):
+        return _option_flag_candidates(spec.options, current, start)
 
-    if cmd_name in {
-        "project",
-        "create",
-        "attach",
-        "sync",
-        "reinstall",
-        "backup",
-        "remove",
-        "status",
-        "doctor",
-        "new-task",
-    }:
-        return _path_candidates(current, working_dir, dirs_only=True)
+    # 6. Multi-value file option completion (`--files a b`)
+    if "--files" in rest and spec.canonical_name == "task stage":
+        last_flag = next((tok for tok in reversed(rest[:-1] if not trailing_space else rest) if tok.startswith("-")), "")
+        if last_flag in {"--files", "--advisors"}:
+            return _path_candidates(current, working_dir, dirs_only=False)
+
+    # 7. Positional argument completion (`<task>` vs `<path>`)
+    if spec.positionals:
+        primary_pos = spec.positionals[0]
+        if primary_pos.value_kind == "task":
+            id_cands = _task_id_candidates(current, working_dir)
+            if "/" in current or "\\" in current:
+                return _path_candidates(current, working_dir, dirs_only=True)
+            path_cands = _path_candidates(
+                current or "AgentContext/Tasks/",
+                working_dir,
+                dirs_only=True,
+            )
+            if not current:
+                # Merge short IDs first, then directory paths (preserving start=0 for empty token).
+                dir_only = [(cand, 0, meta) for cand, _s, meta in path_cands]
+                seen_text = {c[0] for c in id_cands}
+                merged = list(id_cands)
+                for cand, st, meta in dir_only:
+                    if cand not in seen_text:
+                        merged.append((cand, st, meta))
+                return merged
+            return [*id_cands, *_path_candidates(current, working_dir, dirs_only=True)]
+        if primary_pos.value_kind == "dir":
+            return _path_candidates(current, working_dir, dirs_only=True)
 
     return []
 
 
 class WorkflowRepl:
-    """Interactive command shell modeled on Vanitas-AGENT's clean REPL pattern."""
+    """Interactive command shell with unified domain/action grammar and live parameter hints."""
 
     def __init__(
         self,
@@ -369,7 +300,7 @@ class WorkflowRepl:
         palette: Palette,
         dispatch_fn: Callable[[list[str], bool], int],
         wizard_fn: Callable[[Path | None, str | None], int],
-        available_layers: tuple[tuple[str, str], ...] = _BUILTIN_LAYERS,
+        available_layers: tuple[tuple[str, str], ...] = BUILTIN_LAYERS,
         initial_project: Path | None = None,
     ) -> None:
         self.kit_root = kit_root.resolve()
@@ -380,53 +311,56 @@ class WorkflowRepl:
         self.project: Path | None = initial_project
         if self.project is None:
             cwd = Path.cwd().resolve()
-            if (cwd / PROFILE_PATH).is_file():
+            if (cwd / PROFILE_PATH).is_file() or (cwd / "AgentContext").is_dir():
                 self.project = cwd
         self._recent_project: Path | None = self.project
         self._prompt_session = None
-        self._prompt_ready = False
         self._ansi_formatter = None
+        self._get_app = None
 
-    def remember_project(self, path: Path | None) -> None:
-        if path is not None and path.is_dir():
-            self._recent_project = path.resolve()
+    def remember_project(self, path: Path) -> None:
+        resolved = path.expanduser().resolve()
+        if resolved.is_dir():
+            self._recent_project = resolved
+
+    def _active_dir(self) -> Path:
+        return self.project or Path.cwd().resolve()
 
     def _wizard_default_project(self) -> Path | None:
         return self.project or self._recent_project
 
-    def _active_dir(self) -> Path:
-        return self.project if self.project is not None else Path.cwd().resolve()
-
     def _prompt_text(self) -> str:
-        label = "workflow"
         if self.project is not None:
-            label = f"workflow({self.project.name})"
-        return f"{self.palette.accent(label)} {self.palette.info(SYMBOLS['prompt'])} "
+            label = f"workflow({self.project.name})>"
+        else:
+            label = "workflow>"
+        return f"{self.palette.info(label)} "
 
-    def _read_line(self, prompt: str) -> str:
-        try:
-            interactive = bool(sys.stdin.isatty())
-        except (AttributeError, OSError, ValueError):
-            interactive = False
-        session = self._get_prompt_session() if interactive else None
-        if session is not None:
-            formatter = self._ansi_formatter
-            formatted = formatter(prompt) if formatter is not None else strip_ansi(prompt)
-            return session.prompt(formatted)
-        plain = strip_ansi(prompt)
-        try:
-            sys.stderr.write(plain)
-            sys.stderr.flush()
-        except (AttributeError, OSError, ValueError):
-            pass
-        return input()
+    def _toolbar_text(self):
+        text = ""
+        if self._get_app is not None:
+            try:
+                app = self._get_app()
+                text = app.current_buffer.document.text_before_cursor
+            except Exception:
+                text = ""
+        hint = format_toolbar_hint(text)
+        styled = self.palette.muted(f" {hint} ")
+        if self._ansi_formatter is not None:
+            return self._ansi_formatter(styled)
+        return strip_ansi(styled)
 
-    def _get_prompt_session(self):
-        if self._prompt_ready:
+    def _build_prompt_session(self):
+        if self._prompt_session is not None:
             return self._prompt_session
-        self._prompt_ready = True
+        try:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                return None
+        except (AttributeError, OSError, ValueError):
+            return None
         try:
             from prompt_toolkit import PromptSession
+            from prompt_toolkit.application import get_app
             from prompt_toolkit.completion import Completer, Completion
             from prompt_toolkit.formatted_text import ANSI
             from prompt_toolkit.history import InMemoryHistory
@@ -445,20 +379,32 @@ class WorkflowRepl:
                     yield Completion(text, start_position=start, display_meta=meta)
 
         try:
+            self._get_app = get_app
+            self._ansi_formatter = ANSI
             self._prompt_session = PromptSession(
                 history=InMemoryHistory(),
                 completer=_ReplCompleter(),
                 complete_while_typing=True,
+                bottom_toolbar=self._toolbar_text,
             )
-            self._ansi_formatter = ANSI
         except (OSError, ValueError):
             self._prompt_session = None
         return self._prompt_session
 
+    def _read_line(self, prompt_text: str) -> str:
+        session = self._build_prompt_session()
+        if session is not None and self._ansi_formatter is not None:
+            return session.prompt(self._ansi_formatter(prompt_text))
+        return input(strip_ansi(prompt_text))
+
     def _print_banner(self) -> None:
         target = str(self.project) if self.project is not None else str(Path.cwd().resolve())
         print(self.palette.bold(f"workflow-cli {KIT_VERSION}") + " " + self.palette.meta(target))
-        print(self.palette.muted("[/] 命令  [Tab] 补全  [/help] 帮助  [/quit] 退出"))
+        print(
+            self.palette.muted(
+                "[/] 命令  [Tab] 补全  [Space] 实时参数提示  [<命令> ?] 参数卡  [/help] 手册  [/quit] 退出"
+            )
+        )
 
     def run(self) -> int:
         self._print_banner()
@@ -478,8 +424,15 @@ class WorkflowRepl:
                 break
         return 0
 
-    def _resolve_task_or_project_args(self, cmd_name: str, args: list[str]) -> list[str]:
-        if cmd_name in {
+    def _resolve_task_or_project_args(
+        self,
+        domain: str,
+        action: str,
+        args: list[str],
+    ) -> list[str]:
+        if self.project is None:
+            return args
+        if (domain == "project" and action in {
             "status",
             "doctor",
             "sync",
@@ -487,32 +440,22 @@ class WorkflowRepl:
             "reinstall",
             "backup",
             "remove",
-            "new-task",
-        }:
+        }) or (domain == "task" and action in {"new", "list"}):
             has_positional = any(not token.startswith("-") for token in args)
-            if not has_positional and self.project is not None:
+            if not has_positional:
                 return [str(self.project), *args]
             return args
-        if cmd_name in {"stage", "validate", "approve", "verify", "accept"} and self.project is not None:
-            resolved: list[str] = []
-            replaced = False
-            for token in args:
-                if not replaced and not token.startswith("-"):
-                    candidate = Path(token)
-                    if not candidate.is_absolute() and not candidate.exists():
-                        project_candidate = self.project / candidate
-                        if project_candidate.exists() or cmd_name == "stage":
-                            token = str(project_candidate)
-                    replaced = True
-                resolved.append(token)
-            return resolved
+        if domain == "task" and action in {"rm", "stage", "validate", "approve", "verify", "accept"}:
+            has_proj_flag = any(
+                tok == "-p" or tok == "--project" or tok.startswith("--project=")
+                for tok in args
+            )
+            if not has_proj_flag:
+                return [*args, "--project", str(self.project)]
         return args
 
     def _handle_line(self, text: str) -> bool:
-        if text == "/":
-            print(render_help(self.palette))
-            return True
-        if text == "?":
+        if text in {"/", "?"}:
             print(render_help(self.palette))
             return True
         try:
@@ -523,76 +466,114 @@ class WorkflowRepl:
         if not tokens:
             return True
 
+        # Trigger inline parameter meaning card when trailing token is `?` (e.g. `/task approve ?` or `/validate ?`)
+        if len(tokens) >= 2 and tokens[-1] == "?":
+            spec, domain_only, _ = resolve_tokens_to_spec(tokens[:-1])
+            if spec is not None:
+                print(render_command_card(spec, self.palette, in_repl=True))
+                return True
+            if domain_only in DOMAIN_SUMMARIES:
+                print(render_help(self.palette, topic=domain_only))
+                return True
+            print(self.palette.hint("未识别命令前缀，输入 /help 查看全部命令"))
+            return True
+
         head = tokens[0]
         rest = tokens[1:]
         raw_name = head[1:] if head.startswith("/") else head
-        if rest and rest[0] == "?":
-            hints = completion_candidates(
-                f"/{raw_name} ",
-                base_dir=self._active_dir(),
-                layer_ids=self._layers,
-            )
-            if hints:
-                for cand, _pos, desc in hints:
-                    print(f"  {cand:<24}{self.palette.muted(desc)}")
-            else:
-                print(self.palette.hint(f"无更多参数提示，输入 /help 查看命令"))
-            return True
+        cmd_lower = raw_name.lower()
 
-        command = COMMAND_MAP.get(raw_name.lower())
-        if command is None:
-            matches = [
-                f"/{cmd.name}"
-                for cmd in COMMANDS
-                if cmd.name.startswith(raw_name.lower())
-            ]
-            hint = f"；相近：{', '.join(matches)}" if matches else ""
-            print(self.palette.hint(f"未知命令 /{raw_name}，输入 /help 查看全部{hint}"))
+        if cmd_lower in {"help", "?"}:
+            print(render_help(self.palette, topic=" ".join(rest) if rest else None))
             return True
-
-        name = command.name
-        if name == "help":
-            print(render_help(self.palette))
-            return True
-        if name == "quit":
+        if cmd_lower in {"quit", "exit", "q"}:
             return False
-        if name == "clear":
+        if cmd_lower in {"clear", "cls"}:
             if os.name == "nt":
                 os.system("cls")
             else:
                 sys.stdout.write("\x1b[2J\x1b[H")
                 sys.stdout.flush()
             return True
-        if name == "project":
-            self._cmd_project(rest)
-            return True
-        if name == "wizard":
+        if cmd_lower == "wizard":
             self._wizard(self._wizard_default_project(), None)
             return True
-        if name in {"create", "attach", "sync", "reinstall", "backup", "remove"} and not rest:
+
+        # Distinguish `/project <dir>` (session bind) vs `/project <action>` (project subcommand)
+        if cmd_lower == "project":
+            if not rest or rest[0].lower() not in _PROJECT_ACTIONS:
+                self._cmd_project(rest)
+                return True
+            action = rest[0].lower()
+            action_args = rest[1:]
+            if action in _WIZARD_ACTIONS and not action_args:
+                self._wizard(self._wizard_default_project(), action)
+                return True
+            resolved_args = self._resolve_task_or_project_args("project", action, action_args)
+            rc = self._dispatch(["project", action, *resolved_args], True)
+            if rc == 0 and action != "remove":
+                self._remember_project_from_args(resolved_args)
+            return True
+
+        # Canonical two-tier `<domain> <action>` (`task` / `profile`)
+        if cmd_lower in {"task", "profile"}:
+            if not rest:
+                print(render_help(self.palette, topic=cmd_lower))
+                return True
+            action = rest[0].lower()
+            spec = find_command_spec(cmd_lower, action)
+            if spec is None:
+                available = ", ".join(s.action for s in DOMAIN_ACTION_MAP[cmd_lower])
+                print(self.palette.hint(f"/{cmd_lower} 未知动作 {action}；可用：{available}"))
+                return True
+            action_args = rest[1:]
+            resolved_args = self._resolve_task_or_project_args(cmd_lower, spec.action, action_args)
+            rc = self._dispatch([cmd_lower, action, *resolved_args], True)
+            if rc == 0 and cmd_lower == "task" and spec.action == "new":
+                self._remember_project_from_args(resolved_args)
+            return True
+
+        # Legacy flat command / top-level shortcut (`status`, `doctor`, `stage`, `validate`, `new-task`, ...)
+        command = COMMAND_MAP.get(cmd_lower)
+        if command is None:
+            all_names = [cmd.name for cmd in COMMANDS] + list(LEGACY_TO_CANONICAL.keys())
+            matches = sorted({f"/{name}" for name in all_names if name.startswith(cmd_lower)})
+            hint = f"；相近：{', '.join(matches[:6])}" if matches else ""
+            print(self.palette.hint(f"未知命令 /{raw_name}，输入 /help 查看全部{hint}"))
+            return True
+
+        name = command.name
+        if name in _WIZARD_ACTIONS and not rest:
             self._wizard(self._wizard_default_project(), name)
             return True
 
-        resolved_args = self._resolve_task_or_project_args(name, rest)
+        canon = LEGACY_TO_CANONICAL.get(name)
+        if canon is not None:
+            resolved_args = self._resolve_task_or_project_args(canon[0], canon[1], rest)
+        else:
+            resolved_args = rest
         argv = [name, *resolved_args]
         rc = self._dispatch(argv, True)
-        if rc == 0 and name in {
-            "create",
-            "attach",
-            "sync",
-            "reinstall",
-            "backup",
-            "status",
-            "doctor",
-            "new-task",
+        if rc == 0 and canon in {
+            ("project", "create"),
+            ("project", "attach"),
+            ("project", "sync"),
+            ("project", "reinstall"),
+            ("project", "backup"),
+            ("project", "status"),
+            ("project", "doctor"),
+            ("task", "new"),
         }:
-            first_pos = next((t for t in resolved_args if not t.startswith("-")), None)
-            if first_pos is not None:
-                cand = Path(first_pos).expanduser()
-                if not cand.is_absolute():
-                    cand = (self._active_dir() / cand).resolve()
-                self.remember_project(cand)
+            self._remember_project_from_args(resolved_args)
         return True
+
+    def _remember_project_from_args(self, args: list[str]) -> None:
+        first_pos = next((t for t in args if not t.startswith("-")), None)
+        if first_pos is not None:
+            cand = Path(first_pos).expanduser()
+            if not cand.is_absolute():
+                cand = (self._active_dir() / cand).resolve()
+            self.remember_project(cand)
 
     def _cmd_project(self, rest: list[str]) -> None:
         if not rest:
